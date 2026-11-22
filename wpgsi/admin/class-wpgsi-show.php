@@ -181,7 +181,25 @@ class Wpgsi_Show {
         # URL param
         $action = ( isset( $_GET['action'] ) && !empty( $_GET['action'] ) ? sanitize_text_field( $_GET['action'] ) : false );
         # ID
-        $id = ( isset( $_GET['id'] ) && !empty( $_GET['id'] ) ? sanitize_text_field( $_GET['id'] ) : false );
+        $id = ( isset( $_GET['id'] ) && !empty( $_GET['id'] ) ? absint( $_GET['id'] ) : false );
+        # Any action on an existing item must target a wpgsiShow post, never an arbitrary post or page
+        if ( in_array( $action, array(
+            'edit',
+            'delete',
+            'status',
+            'sync'
+        ), true ) and !empty( $id ) ) {
+            # WordPress stores post types in lowercase (wpgsishow), so compare case-insensitively
+            if ( !current_user_can( 'manage_options' ) or !Wpgsi_Rules::post_type_is( get_post_type( $id ), 'wpgsiShow' ) ) {
+                $this->common->wpgsi_log(
+                    get_class( $this ),
+                    __METHOD__,
+                    "403",
+                    "ERROR: Invalid show ID or insufficient permission. ID " . $id
+                );
+                wp_die( esc_html__( 'Invalid item or insufficient permission.', 'wpgsi' ), 403 );
+            }
+        }
         # routing
         if ( $action == 'new' ) {
             # for add new show or edit show view
@@ -192,6 +210,11 @@ class Wpgsi_Show {
                 require_once plugin_dir_path( dirname( __FILE__ ) ) . 'admin/partials/wpgsi-showClass-newAndEditShowView.php';
             } else {
                 if ( $action == 'delete' and !empty( $id ) ) {
+                    # Capability + nonce (CSRF protection) + post type
+                    $this->common->wpgsi_verify_request( 'wpgsi_show_delete_' . $id, array(
+                        'post_type' => 'wpgsiShow',
+                        'id'        => $id,
+                    ) );
                     # Delete the custom show post
                     wp_delete_post( $id );
                     # keep a log
@@ -202,14 +225,15 @@ class Wpgsi_Show {
                         "SUCCESS: WPGSI a table show is deleted. ID " . $id
                     );
                     # redirecting
-                    wp_redirect( 'admin.php?page=wpgsi-show&msg=success' );
+                    wp_redirect( admin_url( 'admin.php?page=wpgsi-show&msg=success' ) );
+                    exit;
                 } else {
                     if ( $action == 'status' and !empty( $id ) ) {
-                        #new code is in Here
-                        // Verify nonce
-                        if ( !isset( $_GET['_wpnonce'] ) || !wp_verify_nonce( $_GET['_wpnonce'], 'wpgsi_status_change_' . $id ) ) {
-                            wp_die( 'Security check failed' );
-                        }
+                        # Capability + nonce + post type
+                        $this->common->wpgsi_verify_request( 'wpgsi_status_change_' . $id, array(
+                            'post_type' => 'wpgsiShow',
+                            'id'        => $id,
+                        ) );
                         # check the Post type status
                         if ( get_post( $id )->post_status == 'publish' ) {
                             $post = array(
@@ -231,13 +255,14 @@ class Wpgsi_Show {
                         );
                         # redirect
                         ( wp_update_post( $post ) ? wp_redirect( admin_url( 'admin.php?page=wpgsi-show&msg=success' ) ) : wp_redirect( admin_url( '/admin.php?page=wpgsi-show&msg=fail' ) ) );
+                        exit;
                     } else {
                         if ( $action == 'sync' and !empty( $id ) ) {
-                            # new code is in here
-                            // Verify nonce
-                            if ( !isset( $_GET['_wpnonce'] ) || !wp_verify_nonce( $_GET['_wpnonce'], 'wpgsi_sync_' . $id ) ) {
-                                wp_die( 'Security check failed' );
-                            }
+                            # Capability + nonce + post type
+                            $this->common->wpgsi_verify_request( 'wpgsi_sync_' . $id, array(
+                                'post_type' => 'wpgsiShow',
+                                'id'        => $id,
+                            ) );
                             # getting spreadsheet ID
                             $spreadsheetID = sanitize_text_field( get_post_meta( $id, 'spreadsheetID', true ) );
                             # getting worksheet Name
@@ -255,6 +280,7 @@ class Wpgsi_Show {
                                 );
                                 # redirect
                                 wp_redirect( 'admin.php?page=wpgsi-show&msg=spreadsheetIDorWorksheetNameEmpty' );
+                                exit;
                             }
                             # Download the information from Google sheet
                             $googleWorksheetData = $this->googleSheet->wpgsi_googleWorksheetData( $worksheetName, $spreadsheetID, $disableColumns );
@@ -291,6 +317,7 @@ class Wpgsi_Show {
                                 );
                                 # redirect depends on returns . update the last update number
                                 wp_redirect( admin_url( 'admin.php?page=wpgsi-show&msg=success' ) );
+                                exit;
                             } else {
                                 # keeping log
                                 $this->common->wpgsi_log(
@@ -301,6 +328,7 @@ class Wpgsi_Show {
                                 );
                                 # redirect depends on returns . update the last update number
                                 wp_redirect( admin_url( 'admin.php?page=wpgsi-show&msg=error' ) );
+                                exit;
                             }
                         } else {
                             # notification
@@ -454,8 +482,6 @@ class Wpgsi_Show {
             }
             # redirect by response s
             if ( $r ) {
-                # redirecting
-                wp_redirect( 'admin.php?page=wpgsi-show&msg=success' );
                 # keeping log
                 $this->common->wpgsi_log(
                     get_class( $this ),
@@ -463,9 +489,10 @@ class Wpgsi_Show {
                     "200",
                     "SUCCESS: new sheet show saved."
                 );
-            } else {
                 # redirecting
-                wp_redirect( 'admin.php?page=wpgsi-show&msg=error' );
+                wp_redirect( 'admin.php?page=wpgsi-show&msg=success' );
+                exit;
+            } else {
                 # keeping log
                 $this->common->wpgsi_log(
                     get_class( $this ),
@@ -473,6 +500,9 @@ class Wpgsi_Show {
                     "909",
                     "ERROR: new sheet show saved error."
                 );
+                # redirecting
+                wp_redirect( 'admin.php?page=wpgsi-show&msg=error' );
+                exit;
             }
         } else {
             echo "<h3>To Access those endpoints you need, publish_posts, publish_pages, edit_posts, edit_others_posts capabilities & current_user_can func.</h3>";
@@ -490,6 +520,113 @@ class Wpgsi_Show {
     }
 
     /**
+     * "Google Sheet Table" block for the block editor. Renders the same output as the [wpgsi] shortcode.
+     * Plain JavaScript (no build step) in admin/js/wpgsi-block.js.
+     * @since    3.9.0
+     */
+    public function wpgsi_register_block() {
+        if ( !function_exists( 'register_block_type' ) ) {
+            return;
+        }
+        wp_register_script(
+            'wpgsi-block',
+            plugin_dir_url( __FILE__ ) . 'js/wpgsi-block.js',
+            array(
+                'wp-blocks',
+                'wp-element',
+                'wp-components',
+                'wp-block-editor',
+                'wp-i18n'
+            ),
+            $this->version,
+            TRUE
+        );
+        register_block_type( 'wpgsi/sheet-table', array(
+            'editor_script'   => 'wpgsi-block',
+            'render_callback' => array($this, 'wpgsi_block_render'),
+            'attributes'      => array(
+                'id'      => array(
+                    'type'    => 'number',
+                    'default' => 0,
+                ),
+                'layout'  => array(
+                    'type'    => 'string',
+                    'default' => 'table',
+                ),
+                'columns' => array(
+                    'type'    => 'string',
+                    'default' => '',
+                ),
+                'filter'  => array(
+                    'type'    => 'string',
+                    'default' => '',
+                ),
+            ),
+        ) );
+        # The list of sheet tables is only needed in the editor
+        add_action( 'enqueue_block_editor_assets', array($this, 'wpgsi_block_editor_data') );
+    }
+
+    /**
+     * Sheet tables list for the block's select box.
+     * @since    3.9.0
+     */
+    public function wpgsi_block_editor_data() {
+        $isPro = FALSE;
+        wp_localize_script( 'wpgsi-block', 'wpgsiBlock', array(
+            'shows' => $this->wpgsi_show_options(),
+            'isPro' => ( $isPro ? '1' : '' ),
+        ) );
+    }
+
+    /**
+     * Block render callback.
+     * @since    3.9.0
+     */
+    public function wpgsi_block_render( $attributes ) {
+        if ( empty( $attributes['id'] ) ) {
+            return '';
+        }
+        return $this->wpgsi_shortCodeCallback( array(
+            'id'      => absint( $attributes['id'] ),
+            'layout'  => ( isset( $attributes['layout'] ) ? $attributes['layout'] : 'table' ),
+            'columns' => ( isset( $attributes['columns'] ) ? $attributes['columns'] : '' ),
+            'filter'  => ( isset( $attributes['filter'] ) ? $attributes['filter'] : '' ),
+        ) );
+    }
+
+    /**
+     * Elementor widget "Google Sheet Table". Renders the [wpgsi] shortcode.
+     * @since    3.9.0
+     */
+    public function wpgsi_register_elementor_widget( $widgets_manager ) {
+        if ( !class_exists( '\\Elementor\\Widget_Base' ) or !is_object( $widgets_manager ) or !method_exists( $widgets_manager, 'register' ) ) {
+            return;
+        }
+        require_once plugin_dir_path( __FILE__ ) . 'class-wpgsi-elementor-widget.php';
+        $widgets_manager->register( new Wpgsi_Elementor_Widget() );
+    }
+
+    /**
+     * Published sheet tables as array(id => title), for the block and the Elementor widget.
+     * @since    3.9.0
+     */
+    public function wpgsi_show_options() {
+        $options = array();
+        foreach ( get_posts( array(
+            'post_type'      => 'wpgsiShow',
+            'post_status'    => 'publish',
+            'posts_per_page' => -1,
+        ) ) as $show ) {
+            $options[] = array(
+                'value' => $show->ID,
+                'label' => '#' . $show->ID . ' ' . (( $show->post_title ? $show->post_title : __( 'Sheet table', 'wpgsi' ) )),
+            );
+        }
+        return $options;
+    }
+
+    /**
      * This is the callback function of wpgsi_wpShortCode() this will generate table from JSON data in frontend 
      * @since    3.7.3
      * @access   Public
@@ -497,17 +634,21 @@ class Wpgsi_Show {
      */
     public function wpgsi_shortCodeCallback( $atts ) {
         #  adding our parameters to the global attributes
+        # columns, filter and layout are Professional options
         $a = shortcode_atts( array(
-            'id' => '',
-        ), $atts );
+            'id'      => '',
+            'columns' => '',
+            'filter'  => '',
+            'layout'  => 'table',
+        ), $atts, 'wpgsi' );
         #
         if ( empty( $a['id'] ) or !is_numeric( $a['id'] ) ) {
             return "SORRY, you didn't passed any show id. Please set a show number.";
         }
         # getting post data
         $showPost = get_post( $a['id'] );
-        # if there is no post just return
-        if ( !$showPost ) {
+        # if there is no sheet table on this id just return
+        if ( !$showPost or !Wpgsi_Rules::post_type_is( $showPost->post_type, 'wpgsiShow' ) ) {
             # keeping log
             $this->common->wpgsi_log(
                 get_class( $this ),
@@ -542,75 +683,94 @@ class Wpgsi_Show {
             return "SORRY, no post on this id, Please provide the valid Post ID.";
         }
         # getting  showNumberOfRows
-        $showNumberOfRows = esc_html( get_post_meta( $showPost->ID, 'showNumberOfRows', true ) );
+        $showNumberOfRows = absint( get_post_meta( $showPost->ID, 'showNumberOfRows', true ) );
         # Create table with the data
-        $googleSheetData = json_decode( $showPost->post_content );
+        $googleSheetData = json_decode( $showPost->post_content, TRUE );
         # check and Balance
         if ( !is_array( $googleSheetData ) or empty( $googleSheetData ) ) {
             return "SORRY, google sheet is empty in the site caching or JSON conversion error.";
         }
-        # Now Create table
-        $table = '<div id=wpgsiFrontendShow>';
-        // Adding vue.js Framework
-        $table .= '<script type="text/javascript" src="' . plugin_dir_url( __FILE__ ) . 'js/vue.js' . '"></script>';
-        // table starts
-        $table .= '<div id="wpgsiFrontend' . $a['id'] . '"  style="overflow-x:auto;">';
-        $table .= '<table class="widefat wpgsi-table" id="wpgsi-table-' . $a['id'] . '" style="width: 100%;">';
-        $table .= '<thead id="wpgsiTableHeaderOne">';
-        $table .= '<tr id="wpgsiTableHeaderSearchBar">';
-        $table .= '<td v-bind:colspan="googleSheetTitles.length">';
-        $table .= '<span>';
-        $table .= '<select id="showNumberOfRowsDropdown" v-model="showNumberOfRows"  >';
-        $table .= '<option value="5">  	5  	</option>';
-        $table .= '<option value="10"> 	10 	</option>';
-        $table .= '<option value="25"> 	25 	</option>';
-        $table .= '<option value="50"> 	50 	</option>';
-        $table .= '<option value="75"> 	75 	</option>';
-        $table .= '<option value="100">	100	</option>';
-        $table .= '</select>';
-        $table .= '</span>';
-        $table .= '<span style="float:right;">';
-        $table .= 'Search: <input type="text" v-model="searchField" id="searchFieldID">';
-        $table .= '</span>';
-        $table .= '</td>';
-        $table .= '</tr>';
-        $table .= '</thead>';
-        $table .= '<thead id="wpgsiTableHeaderTwo">';
-        $table .= '<tr id="wpgsiTableTitleTr">';
-        $table .= '<td v-for="(titleItem, columnIndex) in googleSheetTitles"  @click="sortingTableRowsByColumn(columnIndex)" style="cursor:ns-resize;"> <strong>  {{titleItem}}  </strong> </td>';
-        $table .= '</tr>';
-        $table .= '</thead>';
-        $table .= '<tbody id="wpgsiTableBody">';
-        $table .= '<tr id="wpgsiTableTitleTr"  v-for="(row, index) in googleSheetDataForTableRender" >';
-        $table .= '<td v-for="item in row" v-html="item">  {{item}}  </td>';
-        $table .= '</tr>';
-        $table .= '</tbody>';
-        $table .= '<tfoot id="wpgsiTableFooterTwo">';
-        $table .= '<tr id="wpgsiTableFooterNavigationBar">';
-        $table .= '<td v-bind:colspan="googleSheetTitles.length">';
-        $table .= '<span v-html="navText()">  </span>';
-        $table .= '<span style="float:right;"> ';
-        $table .= '<span id="movePrevious" @click="movePrevious()" style="cursor:pointer;"> < Previous </span>';
-        $table .= '&nbsp;  |  &nbsp;';
-        $table .= '<span id="moveNext" @click="moveNext()" style="cursor:pointer;"> Next > </span>';
-        $table .= '</span>';
-        $table .= '</td>';
-        $table .= '</tr>';
-        $table .= '</tfoot>';
-        $table .= '<tfoot id="wpgsiTableFooterOne">';
-        $table .= '<tr id="wpgsiTableFooterTr" >';
-        $table .= '<td v-for="(titleItem, columnIndex) in googleSheetTitles"  @click="sortingTableRowsByColumn(columnIndex)" style="cursor:ns-resize;"> <strong>  {{titleItem}}  </strong> </td>';
-        $table .= '</tr>';
-        $table .= '</tfoot>';
-        $table .= '</table>';
-        $table .= '</div>';
-        // Adding CSS table style
-        $table .= '<link rel="stylesheet" type="text/css" rel="noopener" target="_blank" href="' . plugin_dir_url( __FILE__ ) . 'css/wpgsi-show-frontend.css' . '">';
-        // Adding custom javascript
-        $table .= '<script type="text/javascript" wpgsiDisplayid="' . $a['id'] . '"  wpgsiShownumberofrows = "' . $showNumberOfRows . '" wpgsiTabledata = "' . base64_encode( $showPost->post_content ) . '"  src="' . plugin_dir_url( __FILE__ ) . 'js/wpgsi-show-frontend.js' . '"></script>';
-        $table .= '</div>';
-        //
-        return $table;
+        # Professional: pick columns, filter rows, cards or list layout
+        $layout = 'table';
+        return $this->wpgsi_render_sheet( $googleSheetData, ( $showNumberOfRows ? $showNumberOfRows : 25 ), $layout );
+    }
+
+    /**
+     * Front-end markup for a sheet table. Vue (with wpgsi-table-core.js) does search, sort and pagination.
+     * Rows are already HTML-entity encoded when they are synced, so v-html shows them as plain text.
+     * @since    3.9.0
+     * @param    array     $rows       All rows, first row is the header.
+     * @param    int       $perPage    Rows per page.
+     * @param    string    $layout     table | cards | list
+     * @return   string
+     */
+    public function wpgsi_render_sheet( $rows, $perPage = 25, $layout = 'table' ) {
+        static $instance = 0;
+        $instance++;
+        $elementId = 'wpgsi-show-' . $instance;
+        $html = '';
+        # Scripts and styles only once per page
+        if ( $instance === 1 ) {
+            $html .= '<link rel="stylesheet" type="text/css" href="' . esc_url( plugin_dir_url( __FILE__ ) . 'css/wpgsi-show-frontend.css?ver=' . $this->version ) . '">';
+            $html .= '<script type="text/javascript" src="' . esc_url( plugin_dir_url( __FILE__ ) . 'js/vue.min.js' ) . '"></script>';
+            $html .= '<script type="text/javascript" src="' . esc_url( plugin_dir_url( __FILE__ ) . 'js/wpgsi-table-core.js?ver=' . $this->version ) . '"></script>';
+        }
+        $html .= '<div class="wpgsi-show wpgsi-layout-' . esc_attr( $layout ) . '" id="' . esc_attr( $elementId ) . '">';
+        # Toolbar: rows per page, sort (cards & list), search
+        $html .= '<div class="wpgsi-toolbar">';
+        $html .= '<span>';
+        $html .= '<select v-model.number="perPage" class="wpgsi-input" aria-label="' . esc_attr__( 'Rows per page', 'wpgsi' ) . '">';
+        foreach ( array(
+            5,
+            10,
+            25,
+            50,
+            75,
+            100
+        ) as $number ) {
+            $html .= '<option value="' . $number . '">' . $number . '</option>';
+        }
+        $html .= '</select> ';
+        if ( $layout !== 'table' ) {
+            $html .= '<select v-model.number="sortColumn" class="wpgsi-input" aria-label="' . esc_attr__( 'Sort by', 'wpgsi' ) . '">';
+            $html .= '<option :value="-1">' . esc_html__( 'Sort by…', 'wpgsi' ) . '</option>';
+            $html .= '<option v-for="(title, column) in titles" :value="column" v-html="title"></option>';
+            $html .= '</select> ';
+            $html .= '<a href="#" class="wpgsi-sort" @click.prevent="toggleDirection()" v-if="isSorted" v-text="sortArrow"></a>';
+        }
+        $html .= '</span>';
+        $html .= '<span>' . esc_html__( 'Search:', 'wpgsi' ) . ' <input type="search" v-model="search" class="wpgsi-input"></span>';
+        $html .= '</div>';
+        # Rows
+        if ( $layout === 'cards' ) {
+            $html .= '<div class="wpgsi-cards">';
+            $html .= '<div class="wpgsi-card" v-for="row in pageInfo.rows">';
+            $html .= '<div class="wpgsi-card-row" v-for="(title, column) in titles"><span class="wpgsi-card-label" v-html="title"></span><span v-html="cell(row, column)"></span></div>';
+            $html .= '</div>';
+            $html .= '</div>';
+        } elseif ( $layout === 'list' ) {
+            $html .= '<ul class="wpgsi-list">';
+            $html .= '<li v-for="row in pageInfo.rows"><strong v-html="cell(row, 0)"></strong> <span class="wpgsi-list-meta"><template v-for="(title, column) in titles"><span v-if="showMeta(row, column)"> &middot; <span v-html="cell(row, column)"></span></span></template></span></li>';
+            $html .= '</ul>';
+        } else {
+            $html .= '<div style="overflow-x: auto;">';
+            $html .= '<table class="wpgsi-table">';
+            $html .= '<thead><tr><th v-for="(title, column) in titles" class="wpgsi-sortable" @click="sortBy(column)"><span v-html="title"></span> <span class="wpgsi-sort" v-if="sortColumn === column" v-text="sortArrow"></span></th></tr></thead>';
+            $html .= '<tbody><tr v-for="row in pageInfo.rows"><td v-for="(title, column) in titles" v-html="cell(row, column)"></td></tr></tbody>';
+            $html .= '</table>';
+            $html .= '</div>';
+        }
+        $html .= '<div class="wpgsi-empty" v-if="! pageInfo.rows.length">' . esc_html__( 'No matching rows.', 'wpgsi' ) . '</div>';
+        # Footer: showing x to y, previous / next
+        $html .= '<div class="wpgsi-footer">';
+        $html .= '<span v-html="navText"></span>';
+        $html .= '<span class="wpgsi-pager"><a href="#" @click.prevent="previous()">&lsaquo; ' . esc_html__( 'Previous', 'wpgsi' ) . '</a> &nbsp;|&nbsp; <a href="#" @click.prevent="next()">' . esc_html__( 'Next', 'wpgsi' ) . ' &rsaquo;</a></span>';
+        $html .= '</div>';
+        $html .= '</div>';
+        # Data as JSON (safe inside a script tag), then the table script for this instance
+        $html .= '<script type="application/json" id="' . esc_attr( $elementId ) . '-data">' . wp_json_encode( array_values( $rows ), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT ) . '</script>';
+        $html .= '<script type="text/javascript" data-wpgsi="' . esc_attr( $elementId ) . '" data-rows="' . absint( $perPage ) . '" src="' . esc_url( plugin_dir_url( __FILE__ ) . 'js/wpgsi-show-frontend.js?ver=' . $this->version ) . '"></script>';
+        return $html;
     }
 
     /**

@@ -43,7 +43,7 @@ class Wpgsi_Common {
 	 * @param      string    $status_code       The name of this plugin.
 	 * @param      string    $status_message    The version of this plugin.
 	*/
-	public function wpgsi_log($file_name = '', $function_name = '', $status_code = '', $status_message = ''){
+	public function wpgsi_log($file_name = '', $function_name = '', $status_code = '', $status_message = '', $context = array()){
 		# Log status
 		$logStatusOption = get_option('wpgsi_logStatus', false);
 		# check log status 
@@ -54,14 +54,16 @@ class Wpgsi_Common {
 		if(empty($status_code) or empty($status_message)){
 			return  array(FALSE, "ERROR: status_code OR status_message is Empty");
 		}
-		# Post Excerpt 
-		$post_excerpt  = json_encode(array("file_name" => esc_sql($file_name), "function_name" => esc_sql($function_name)));
-		# Inserting into the DB
-		global $wpdb;
-		$sql 	 = "INSERT INTO {$wpdb->prefix}posts (post_content, post_title, post_excerpt, post_type) VALUES ( '" . esc_sql($status_message) . "','" . esc_sql($status_code) . "','" . esc_sql($post_excerpt) . "', 'wpgsi_log')";
-		$results = $wpdb->get_results($sql);
+		# Optional context, e.g. integration_id and the row, used by the log filters and "Retry"
+		$excerpt = array("file_name" => $file_name, "function_name" => $function_name);
+		if(is_array($context) AND ! empty($context)){
+			$excerpt = array_merge($context, $excerpt);
+		}
+		# Since 3.9.0 the log has its own table (was wp_posts rows of type wpgsi_log)
+		Wpgsi_Store::maybe_install();
+		$saved = Wpgsi_Store::insert_log($status_code, $excerpt, $status_message);
 		# return coin
-		return  array(TRUE, "SUCCESS: Successfully inserted to the Log"); 
+		return $saved ? array(TRUE, "SUCCESS: Successfully inserted to the Log") : array(FALSE, "ERROR: could not write the log.");
 	}
 
 	/**
@@ -106,7 +108,8 @@ class Wpgsi_Common {
 		# Looping starts 
 		foreach($relations as $key => $value){
 			if(isset($data[$value])){
-				$rtnArr[str_replace(array('{{','}}'),'', $key )] = ($data[$value] == '--' )? '' : trim($data[$value] );
+				# "{{field}}" and "{{field|format}}" both stand for "field"
+				$rtnArr[Wpgsi_Rules::relation_field($key)] = ($data[$value] == '--' )? '' : trim($data[$value] );
 			}
 		}
 		# This is The return 
@@ -186,5 +189,55 @@ class Wpgsi_Common {
 		}
 	}
 
-	# class ends 
+	/**
+	 * One security check for admin actions: capability + nonce, and optionally that the ID is one of
+	 * the plugin's own posts. Stops the request (wp_die, or a JSON error for AJAX) when anything fails.
+	 * @since      3.9.0
+	 * @param      string    $nonceAction    Nonce action, e.g. 'wpgsi_duplicate_' . $id
+	 * @param      array     $args           nonce_field (default _wpnonce), capability (default manage_options),
+	 *                                       post_type (wpgsiIntegration | wpgsiShow), id, ajax (bool)
+	 * @return     bool      TRUE when allowed (otherwise the request ends).
+	*/
+	public function wpgsi_verify_request($nonceAction, $args = array()){
+		$args  = array_merge(array('nonce_field' => '_wpnonce', 'capability' => 'manage_options', 'post_type' => '', 'id' => 0, 'ajax' => FALSE), $args);
+		$nonce = isset($_REQUEST[$args['nonce_field']]) ? sanitize_text_field(wp_unslash($_REQUEST[$args['nonce_field']])) : '';
+		# && (not AND): with AND, PHP would assign only the first check to $ok
+		$ok    = (function_exists('current_user_can') && current_user_can($args['capability']) && wp_verify_nonce($nonce, $nonceAction));
+		if($ok AND $args['post_type'] !== ''){
+			$ok = Wpgsi_Rules::post_type_is(get_post_type(absint($args['id'])), $args['post_type']);
+		}
+		if($ok){
+			return TRUE;
+		}
+		$this->wpgsi_log(get_class($this), __METHOD__, "403", "ERROR: security check failed for '" . $nonceAction . "'.", array('integration_id' => ($args['post_type'] && Wpgsi_Rules::post_type_is($args['post_type'], 'wpgsiIntegration')) ? absint($args['id']) : 0));
+		if($args['ajax']){
+			wp_send_json(array(FALSE, __('Security check failed. Reload the page and try again.', 'wpgsi')), 403);
+		}
+		wp_die(esc_html__('Security check failed. Go back, reload the page and try again.', 'wpgsi'), 403);
+		return FALSE;
+	}
+
+	/**
+	 * "Share your sheet with ..." hint with a copy button. Shown wherever Google can't open a sheet.
+	 * @since      3.9.0
+	 * @return     string    HTML, empty when no credential is saved.
+	*/
+	public function wpgsi_share_hint(){
+		$credential = get_option('wpgsi_google_credential', FALSE);
+		if(! is_array($credential) OR empty($credential['client_email'])){
+			return '';
+		}
+		$email = esc_attr($credential['client_email']);
+		$html  = "<span class='wpgsi-share-hint'>";
+		$html .= esc_html__('Share your spreadsheet (as Editor) with', 'wpgsi') . " <code>" . esc_html($credential['client_email']) . "</code> ";
+		$html .= "<button type='button' class='button-secondary button-small' onclick='navigator.clipboard.writeText(\"" . $email . "\"); this.innerText=\"" . esc_attr__('Copied', 'wpgsi') . "\";'>" . esc_html__('Copy', 'wpgsi') . "</button>";
+		# The spreadsheet list is cached for 5 minutes, so offer a refresh after sharing
+		if(is_admin() AND isset($_GET['page']) AND $_GET['page'] === 'wpgsi'){
+			$html .= " <a href='" . esc_url(add_query_arg('wpgsi_refresh', '1')) . "' style='text-decoration: none;'>" . esc_html__('Refresh list', 'wpgsi') . "</a>";
+		}
+		$html .= "</span>";
+		return $html;
+	}
+
+	# class ends
 }

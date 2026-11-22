@@ -9,7 +9,7 @@
  * Plugin Name:       Spreadsheet Integration – Google sheet Integration, Sync & Display.
  * Plugin URI:        https://wordpress.org/plugins/wpgsi
  * Description:       Spreadsheet Integration, Connects WordPress events and most popular plugin with  Google Sheets via API. 
- * Version:           3.8.4
+ * Version:           3.8.5
  * Author:            javmah
  * License:           GPL-2.0+
  * License URI:       http://www.gnu.org/licenses/gpl-2.0.txt
@@ -25,7 +25,6 @@ if ( function_exists( 'wpgsi_fs' ) ) {
     wpgsi_fs()->set_basename( false, __FILE__ );
 } else {
     if ( !function_exists( 'wpgsi_fs' ) ) {
-        // ... Freemius integration snippet ...
         // Create a helper function for easy SDK access.
         function wpgsi_fs() {
             global $wpgsi_fs;
@@ -33,25 +32,26 @@ if ( function_exists( 'wpgsi_fs' ) ) {
                 // Include Freemius SDK.
                 require_once dirname( __FILE__ ) . '/includes/freemius/start.php';
                 $wpgsi_fs = fs_dynamic_init( array(
-                    'id'             => '5870',
-                    'slug'           => 'wpgsi',
-                    'premium_slug'   => 'wpgsi-professional',
-                    'type'           => 'plugin',
-                    'public_key'     => 'pk_e966b3152512a4564903a23c4be4f',
-                    'is_premium'     => false,
-                    'premium_suffix' => 'professional',
-                    'has_addons'     => false,
-                    'has_paid_plans' => true,
-                    'trial'          => array(
+                    'id'               => '5870',
+                    'slug'             => 'wpgsi',
+                    'premium_slug'     => 'wpgsi-professional',
+                    'type'             => 'plugin',
+                    'public_key'       => 'pk_e966b3152512a4564903a23c4be4f',
+                    'is_premium'       => false,
+                    'premium_suffix'   => 'professional',
+                    'has_addons'       => false,
+                    'has_paid_plans'   => true,
+                    'is_org_compliant' => true,
+                    'trial'            => array(
                         'days'               => 7,
                         'is_require_payment' => true,
                     ),
-                    'menu'           => array(
+                    'menu'             => array(
                         'slug'       => 'wpgsi',
                         'first-path' => 'admin.php?page=wpgsi-settings',
                         'support'    => false,
                     ),
-                    'is_live'        => true,
+                    'is_live'          => true,
                 ) );
             }
             return $wpgsi_fs;
@@ -75,7 +75,7 @@ if ( function_exists( 'wpgsi_fs' ) ) {
      * Start at version 1.0.0 and use SemVer - https://semver.org
      * Rename this for your plugin and update it as you release new versions.
      */
-    define( 'WPGSI_VERSION', '3.8.4' );
+    define( 'WPGSI_VERSION', '3.8.5' );
     /**
      * The code that runs during plugin activation.
      * This action is documented in includes/class-wpgsi-activator.php

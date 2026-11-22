@@ -42,6 +42,13 @@ class Wpgsi_Events {
     public $common;
 
     /**
+     * TRUE while sending past data (backfill): every event callback runs, whatever integrations exist.
+     * @since    3.9.0
+     * @var      bool
+     */
+    public $wpgsi_force = FALSE;
+
+    /**
      * Define the class variables, arrays for Events to use;
      * @since    1.0.0s
      */
@@ -1581,6 +1588,16 @@ class Wpgsi_Events {
      * @param      string    $data_source    Which platform call this function s
      */
     public function wpgsi_integrations( $DataSourceID = '' ) {
+        # While sending past data (backfill) the admin class already picked the integration
+        if ( $this->wpgsi_force ) {
+            return array(
+                TRUE,
+                array(),
+                0,
+                0,
+                "backfill"
+            );
+        }
         # getting the Options
         $integrations = get_transient( "wpgsi_integrations" );
         # Number of published Integration

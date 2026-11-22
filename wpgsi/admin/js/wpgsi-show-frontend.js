@@ -1,135 +1,93 @@
-// getting the Display integration
-var wpgsiDisplayId = document.currentScript.getAttribute('wpgsiDisplayid');
-// getting the table data
-var wpgsiTableData = JSON.parse( atob(document.currentScript.getAttribute('wpgsiTabledata')));
-// number of row per page 
-var showNumberOfRows = document.currentScript.getAttribute('wpgsiShownumberofrows');
-//  if div is present 
-if(document.getElementById( "wpgsiFrontend" + wpgsiDisplayId )){
-    var showApp = new Vue({
-        el: "#wpgsiFrontend" + wpgsiDisplayId,
+// [wpgsi] front-end table. One copy of this script runs per table, so several tables can share a page.
+// Needs vue.js and wpgsi-table-core.js loaded first.
+(function(){
+    var script = document.currentScript;
+    if(! script || typeof Vue === 'undefined' || typeof WpgsiTableCore === 'undefined'){
+        return;
+    }
+    var elementId  = script.getAttribute('data-wpgsi');
+    var element    = document.getElementById(elementId);
+    var dataHolder = document.getElementById(elementId + '-data');
+    if(! element || ! dataHolder){
+        return;
+    }
+    var rows = [];
+    try {
+        rows = JSON.parse(dataHolder.textContent);
+    } catch(e) {
+        console.log('ERROR: wpgsi table data could not be read.');
+        return;
+    }
+    if(! Array.isArray(rows) || ! rows.length){
+        return;
+    }
+    var core    = WpgsiTableCore;
+    var titles  = rows.shift() || [];
+    var perPage = parseInt(script.getAttribute('data-rows'), 10) || 25;
+
+    new Vue({
+        el: element,
         data: {
-            googleSheetDataForTableRender: "",          // just set of data for table view render purpose
-            googleSheetData: "",                        // all the data of the google sheet except first row 
-            googleSheetTitles: "",                      // First row of the google sheet 
-            // 
-            searchField:"",                             // this is a table search field
-            currentPage: 1,                             // For pagination purpose
-            showNumberOfRows: "",                       // How many row will show at a time in a table view 
-            ascendingDescendingStatus: "ascending"      // sorting default value
+            titles: titles,
+            allRows: rows,
+            search: '',
+            sortColumn: -1,
+            sortDir: 'asc',
+            page: 1,
+            perPage: perPage
+        },
+        computed: {
+            visibleRows: function(){
+                return core.sortRows(core.filterRows(this.allRows, this.search), this.sortColumn, this.sortDir);
+            },
+            pageInfo: function(){
+                return core.paginate(this.visibleRows, this.page, this.perPage);
+            },
+            navText: function(){
+                var info = this.pageInfo;
+                return 'Showing <b>' + info.from + '</b> to <b>' + info.to + '</b> of <b>' + info.total + '</b> entries';
+            },
+            // The template keeps quotes, < > and & out of its markup (wptexturize would change them), so these live here
+            isSorted: function(){
+                return this.sortColumn > -1;
+            },
+            sortArrow: function(){
+                return this.sortDir === 'asc' ? '▲' : '▼';
+            }
         },
         watch: {
-            searchField(newData, oldData){
-                if(newData.length > 0){
-                    let listOfContainingRow = [];
-                    // Sorting the array to check the ting exist or not 
-                    for (let listIndex = 0; listIndex <  showApp.googleSheetData.length; listIndex++) {
-                        // looping the row
-                        for (let rowIndex = 0; rowIndex < showApp.googleSheetData[listIndex].length; rowIndex++) {
-                            // if search item length is grater than 0 && value consists the search item
-                            if(showApp.googleSheetData[listIndex][rowIndex].length > 0  &&  showApp.googleSheetData[listIndex][rowIndex].toString().toLowerCase().includes(newData.toString().toLowerCase())){
-                                // insert the item to the listOfContainingRow
-                                listOfContainingRow.push(showApp.googleSheetData[listIndex]);
-                            }
-                        }
-                    }
-                    // setting the value 
-                    showApp.googleSheetDataForTableRender = listOfContainingRow;
-                } else {
-                    // search item length is less than 0 | so 
-                    showApp.googleSheetDataForTableRender = showApp.googleSheetData.slice( (showApp.currentPage - 1) * showApp.showNumberOfRows, showApp.currentPage * showApp.showNumberOfRows );
-                }
-            },
-            showNumberOfRows(newData, oldData){
-                showApp.googleSheetDataForTableRender = showApp.googleSheetData.slice(0, newData);
-            }
+            search: function(){ this.page = 1; },
+            perPage: function(){ this.page = 1; }
         },
         methods: {
-            sortingTableRowsByColumn(columnID){
-                columnID = parseInt(columnID);
-                // sorting by column
-                showApp.googleSheetData.sort(function(a, b){
-                    let valueA, valueB;   // defining the value 
-                    valueA = a[columnID]; // Where 1 is your index, from your example
-                    valueB = b[columnID];
-                    // If ascending selected then showApp part will work
-                    if( showApp.ascendingDescendingStatus === "ascending" ){
-                        if (valueA < valueB) {
-                            return 1;
-                        } else if (valueA > valueB) {
-                            return -1;
-                        } else {
-                            return 0;
-                        }
-                    } 
-                    // If descending selected then showApp part will work
-                    if( showApp.ascendingDescendingStatus === "descending" ){
-                        if (valueA < valueB) {
-                            return -1;
-                        } else if (valueA > valueB) {
-                            return 1;
-                        } else {
-                            return 0;
-                        }
-                    }
-                });
-                // Separating paginated values
-                showApp.googleSheetDataForTableRender = showApp.googleSheetData.slice( (showApp.currentPage - 1) * showApp.showNumberOfRows, showApp.currentPage * showApp.showNumberOfRows );
-                //  Setting ascending and descending status
-                if( showApp.ascendingDescendingStatus == "ascending"){
-                    showApp.ascendingDescendingStatus = "descending";
+            sortBy: function(column){
+                if(this.sortColumn === column){
+                    this.sortDir = this.sortDir === 'asc' ? 'desc' : 'asc';
                 } else {
-                    showApp.ascendingDescendingStatus = "ascending";
+                    this.sortColumn = column;
+                    this.sortDir = 'asc';
                 }
             },
-            movePrevious(){
-                //  console.log( this.currentPage );
-                //  console.log( showApp.currentPage );
-                //  Decrement the current page 
-                if( this.currentPage != 1 ){
-                    this.currentPage  =  -- this.currentPage;
-                }
-                // Separating paginated values
-                showApp.googleSheetDataForTableRender = showApp.googleSheetData.slice( (showApp.currentPage - 1) * showApp.showNumberOfRows, showApp.currentPage * showApp.showNumberOfRows );
+            toggleDirection: function(){
+                this.sortDir = this.sortDir === 'asc' ? 'desc' : 'asc';
             },
-            moveNext(){
-                console.log( this.currentPage );
-                console.log( showApp.currentPage );
-                // 
-                let totalNumberOfPage =  Math.ceil( this.googleSheetData.length / this.showNumberOfRows ); 
-                //  Increment current page
-                if( this.currentPage != totalNumberOfPage ){
-                    this.currentPage  = ++ this.currentPage;
+            previous: function(){
+                if(this.pageInfo.page > 1){
+                    this.page = this.pageInfo.page - 1;
                 }
-                // Separating paginated values
-                showApp.googleSheetDataForTableRender = showApp.googleSheetData.slice( (showApp.currentPage - 1) * showApp.showNumberOfRows, showApp.currentPage * showApp.showNumberOfRows );
             },
-            navText(){
-                return "Showing <b> " + ( this.currentPage - 1 ) * this.showNumberOfRows  + " </b> to <b> " +  this.currentPage * this.showNumberOfRows  + " </b> of <b> " + this.googleSheetData.length + " </b> entries";
-            }
-        },
-        mounted: function(){
-            //  console.log(wpgsiDisplayId);
-            //  console.log(wpgsiTableData);
-            //  choking the validity and not empty
-            if ( wpgsiTableData &&  Array.isArray(wpgsiTableData) ) {
-                // removing first array of the associative array 
-                this.googleSheetTitles = wpgsiTableData.shift();
-                // this is a copy of googleSheetData || this will act as local database 
-                this.googleSheetData = wpgsiTableData;
-                // Setting showNumberOfRows variable 
-                if(showNumberOfRows){
-                    this.showNumberOfRows = showNumberOfRows;
-                    // inserting data to the googleSheetData, This will parse the table 
-                    this.googleSheetDataForTableRender = wpgsiTableData.slice(0, showNumberOfRows);
-                } else {
-                    this.showNumberOfRows = 25;
-                    // inserting data to the googleSheetData, This will parse the table 
-                    this.googleSheetDataForTableRender = wpgsiTableData.slice(0, 25);
+            next: function(){
+                if(this.pageInfo.page < this.pageInfo.pages){
+                    this.page = this.pageInfo.page + 1;
                 }
-            } else {
-                console.log("ERROR: wpgsi frontend json pershing error." );
+            },
+            cell: function(row, column){
+                return (row && row[column] !== undefined && row[column] !== null) ? row[column] : '';
+            },
+            // List layout: the extra columns after the first, when they have a value
+            showMeta: function(row, column){
+                return column > 0 && this.cell(row, column) !== '';
             }
         }
     });
-};
+})();

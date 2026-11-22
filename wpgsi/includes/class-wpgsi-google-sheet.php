@@ -260,7 +260,64 @@ class Wpgsi_Google_Sheet {
      * @note This Function Should Need To Check , Is it a fawo function or use full . 
      * @uses 
      */
-	public function wpgsi_worksheets($spreadsheet_id = ''){
+	public function wpgsi_worksheets($spreadsheet_id = '', $fresh = FALSE){
+		# Cached for 10 minutes (since 3.9.0): every send used to ask Google for the worksheet list
+		$cacheKey = 'wpgsi_ws_' . md5((string) $spreadsheet_id);
+		if(! $fresh AND ! $this->wpgsi_refresh_requested()){
+			if(isset(self::$memoryCache[$cacheKey])){
+				return self::$memoryCache[$cacheKey];
+			}
+			$cached = get_transient($cacheKey);
+			if(is_array($cached) AND ! empty($cached[0])){
+				return self::$memoryCache[$cacheKey] = $cached;
+			}
+		}
+		$result = $this->wpgsi_worksheets_uncached($spreadsheet_id);
+		unset(self::$memoryCache[$cacheKey]);
+		if($result[0]){
+			self::$memoryCache[$cacheKey] = $result;
+			set_transient($cacheKey, $result, 10 * MINUTE_IN_SECONDS);
+		}
+		return $result;
+	}
+
+	/**
+	 * In-request copy of the cached lists (so a page asks the database once).
+	 * @since    3.9.0
+	 */
+	private static $memoryCache = array();
+
+	/**
+	 * Forget the cached worksheet list of a spreadsheet (after a tab is created): stored and in-request copy.
+	 * @since    3.9.0
+	 */
+	public function wpgsi_forget_worksheets($spreadsheet_id = ''){
+		$cacheKey = 'wpgsi_ws_' . md5((string) $spreadsheet_id);
+		unset(self::$memoryCache[$cacheKey]);
+		delete_transient($cacheKey);
+	}
+
+	/**
+	 * Forget every cached spreadsheet / worksheet list kept in this request (used by tests and after big changes).
+	 * @since    3.9.0
+	 */
+	public static function wpgsi_forget_memory_cache(){
+		self::$memoryCache = array();
+	}
+
+	/**
+	 * "Refresh list" link on the integration form (?wpgsi_refresh=1), admins only.
+	 * @since    3.9.0
+	 */
+	public function wpgsi_refresh_requested(){
+		return is_admin() AND isset($_GET['wpgsi_refresh']) AND function_exists('current_user_can') AND current_user_can('manage_options');
+	}
+
+	/**
+	 * The worksheet list straight from Google (see wpgsi_worksheets for the cached version).
+	 * @since    3.9.0
+	 */
+	private function wpgsi_worksheets_uncached($spreadsheet_id = ''){
 		# Check spreadsheet_id is empty or not
 		if(! is_string($spreadsheet_id)){
 			$this->common->wpgsi_log(get_class($this),__METHOD__, "313", "ERROR: spreadsheet_id is not string.");
@@ -300,6 +357,30 @@ class Wpgsi_Google_Sheet {
      * @uses 		 class method's to get the data 
     */
 	public function wpgsi_spreadsheetsAndWorksheets(){
+		# Cached for 5 minutes (since 3.9.0): this asks Google once per spreadsheet, and pages called it twice
+		if(! $this->wpgsi_refresh_requested()){
+			if(isset(self::$memoryCache['wpgsi_sheets_list'])){
+				return self::$memoryCache['wpgsi_sheets_list'];
+			}
+			$cached = get_transient('wpgsi_sheets_list');
+			if(is_array($cached) AND ! empty($cached[0])){
+				return self::$memoryCache['wpgsi_sheets_list'] = $cached;
+			}
+		}
+		$result = $this->wpgsi_spreadsheetsAndWorksheets_uncached();
+		unset(self::$memoryCache['wpgsi_sheets_list']);
+		if($result[0]){
+			self::$memoryCache['wpgsi_sheets_list'] = $result;
+			set_transient('wpgsi_sheets_list', $result, 5 * MINUTE_IN_SECONDS);
+		}
+		return $result;
+	}
+
+	/**
+	 * Spreadsheets and worksheets straight from Google (see wpgsi_spreadsheetsAndWorksheets for the cached version).
+	 * @since    3.9.0
+	 */
+	private function wpgsi_spreadsheetsAndWorksheets_uncached(){
 		# If passed parameter is Array and Not String  || Creating Query URL
 		$returns = (isset($this->wpgsi_token()['access_token'])) ? wp_remote_get("https://www.googleapis.com/drive/v3/files?access_token=" . $this->wpgsi_token()['access_token'] ) : FALSE;
 		# Response Status Check 
@@ -493,28 +574,218 @@ class Wpgsi_Google_Sheet {
 			$this->common->wpgsi_log(get_class($this),__METHOD__, "335", "ERROR : " . json_encode($worksheets));
 			return array(FALSE,  "ERROR: " . json_encode($worksheets));
 		}
-		# Request link;
-		$url  = "https://sheets.googleapis.com/v4/spreadsheets/" . $spreadsheetID . "/values/" . $worksheetName . "!A:A:append?valueInputOption=USER_ENTERED";
-		# Argument Array
-		$args = Array(
-		    'headers' => Array(
-		    	'Authorization' => 'Bearer ' . $this->wpgsi_token()['access_token'],
-		    	'Content-Type'  => 'application/json',
-		    ),
-		    'body' => '{"range":"' . $worksheetName . '!A:A", "majorDimension":"ROWS", "values":['.json_encode(array_values($dataArray)).']}'
-		);
-		# insatiate the Request 
-		$return  =  wp_remote_post($url, $args);
-		# After Work Response ;
-		if(! is_wp_error($return)){
-			# Inserting success into log
-			$this->common->wpgsi_log(get_class($this),__METHOD__, "200", "SUCCESS: " . json_encode($return));
-			return array( TRUE, json_encode(array_values($dataArray)));
-		} else {
-			# Inserting ERROR into log
-			$this->common->wpgsi_log(get_class($this),__METHOD__,"336", "ERROR: from wpgsi_append_row func. " . json_encode($return));
-			return array( FALSE,  "ERROR: from wpgsi_append_row func. " . json_encode($return));
+		# Append by worksheet name
+		return $this->wpgsi_append_values($spreadsheetID, $worksheetName, $dataArray);
+	}
+
+	/**
+	 * Appends one row to a worksheet by its name.
+	 * Google's HTTP status is checked, so a 403 (sheet not shared) or 404 is reported as an error, not as success.
+	 * @since    3.9.0
+	 * @param    string    $spreadsheetID
+	 * @param    string    $worksheetName
+	 * @param    array     $dataArray      column letter => value
+	 * @return   array     array(bool, message, http code)
+	 */
+	public function wpgsi_append_values($spreadsheetID = '', $worksheetName = '', $dataArray = array()){
+		$token = $this->wpgsi_token();
+		if(! isset($token['access_token'])){
+			return array(FALSE, "ERROR: no valid Google token. Check the Settings page.", 0);
 		}
+		# Request link
+		$url  = "https://sheets.googleapis.com/v4/spreadsheets/" . $spreadsheetID . "/values/" . rawurlencode($worksheetName . "!A:A") . ":append?valueInputOption=USER_ENTERED";
+		# Argument Array
+		$args = array(
+			'headers' => array(
+				'Authorization' => 'Bearer ' . $token['access_token'],
+				'Content-Type'  => 'application/json',
+			),
+			'body'    => json_encode(array("range" => $worksheetName . "!A:A", "majorDimension" => "ROWS", "values" => array(array_values($dataArray)))),
+			'timeout' => 20,
+		);
+		# instantiate the Request
+		$return = wp_remote_post($url, $args);
+		return $this->wpgsi_response($return, __METHOD__, "336", json_encode(array_values($dataArray)));
+	}
+
+	/**
+	 * Overwrites one existing row (used by "update existing row").
+	 * @since    3.9.0
+	 * @param    string    $spreadsheetID
+	 * @param    string    $worksheetName
+	 * @param    int       $rowNumber      1-based sheet row number.
+	 * @param    array     $dataArray      column letter => value
+	 * @return   array     array(bool, message, http code)
+	 */
+	public function wpgsi_update_row($spreadsheetID = '', $worksheetName = '', $rowNumber = 0, $dataArray = array()){
+		$token = $this->wpgsi_token();
+		if(! isset($token['access_token'])){
+			return array(FALSE, "ERROR: no valid Google token. Check the Settings page.", 0);
+		}
+		$range = $worksheetName . "!A" . (int) $rowNumber;
+		$url   = "https://sheets.googleapis.com/v4/spreadsheets/" . $spreadsheetID . "/values/" . rawurlencode($range) . "?valueInputOption=USER_ENTERED";
+		$args  = array(
+			'method'  => 'PUT',
+			'headers' => array(
+				'Authorization' => 'Bearer ' . $token['access_token'],
+				'Content-Type'  => 'application/json',
+			),
+			'body'    => json_encode(array("range" => $range, "majorDimension" => "ROWS", "values" => array(array_values($dataArray)))),
+			'timeout' => 20,
+		);
+		$return = wp_remote_request($url, $args);
+		return $this->wpgsi_response($return, __METHOD__, "337", "row " . (int) $rowNumber . " updated " . json_encode(array_values($dataArray)));
+	}
+
+	/**
+	 * Finds the first row whose cell in $columnLetter equals $value.
+	 * @since    3.9.0
+	 * @return   array    array(TRUE, row number or 0 when not found) | array(FALSE, error message, http code)
+	 */
+	public function wpgsi_find_row($spreadsheetID = '', $worksheetName = '', $columnLetter = 'A', $value = ''){
+		$token = $this->wpgsi_token();
+		if(! isset($token['access_token'])){
+			return array(FALSE, "ERROR: no valid Google token. Check the Settings page.", 0);
+		}
+		$columnLetter = preg_replace('/[^A-Z]/', '', strtoupper($columnLetter));
+		$url     = "https://sheets.googleapis.com/v4/spreadsheets/" . $spreadsheetID . "/values/" . rawurlencode($worksheetName . "!" . $columnLetter . ":" . $columnLetter) . "?majorDimension=COLUMNS";
+		$request = wp_remote_get($url, array('headers' => array('Authorization' => 'Bearer ' . $token['access_token']), 'timeout' => 20));
+		$code    = (! is_wp_error($request) AND isset($request['response']['code'])) ? (int) $request['response']['code'] : 0;
+		if($code != 200){
+			$this->common->wpgsi_log(get_class($this), __METHOD__, "338", "ERROR: could not read column " . $columnLetter . " of '" . $worksheetName . "'. " . json_encode($request));
+			return array(FALSE, "ERROR: could not read column " . $columnLetter . " of '" . $worksheetName . "'.", $code);
+		}
+		$body   = json_decode($request['body'], TRUE);
+		$values = isset($body['values'][0]) ? $body['values'][0] : array();
+		foreach($values as $index => $cell){
+			if(trim((string) $cell) === trim((string) $value)){
+				return array(TRUE, $index + 1);
+			}
+		}
+		return array(TRUE, 0);
+	}
+
+	/**
+	 * Makes sure a worksheet (tab) exists. Creates it with the header row when it is missing.
+	 * @since    3.9.0
+	 * @param    string    $spreadsheetID
+	 * @param    string    $worksheetName
+	 * @param    array     $headerRow       Column titles written as the first row of a new tab.
+	 * @return   array     array(bool, message)
+	 */
+	public function wpgsi_ensure_worksheet($spreadsheetID = '', $worksheetName = '', $headerRow = array()){
+		$worksheets = $this->wpgsi_worksheets($spreadsheetID);
+		if(! $worksheets[0]){
+			return array(FALSE, "ERROR: could not list worksheets. " . $worksheets[1]);
+		}
+		if(in_array($worksheetName, $worksheets[1], TRUE)){
+			return array(TRUE, "exists");
+		}
+		# Not in the cached list: ask Google again before creating it (someone may have added it meanwhile)
+		$worksheets = $this->wpgsi_worksheets($spreadsheetID, TRUE);
+		if($worksheets[0] AND in_array($worksheetName, $worksheets[1], TRUE)){
+			return array(TRUE, "exists");
+		}
+		$token = $this->wpgsi_token();
+		if(! isset($token['access_token'])){
+			return array(FALSE, "ERROR: no valid Google token. Check the Settings page.");
+		}
+		$return = wp_remote_post("https://sheets.googleapis.com/v4/spreadsheets/" . $spreadsheetID . ":batchUpdate", array(
+			'headers' => array(
+				'Authorization' => 'Bearer ' . $token['access_token'],
+				'Content-Type'  => 'application/json',
+			),
+			'body'    => json_encode(array("requests" => array(array("addSheet" => array("properties" => array("title" => $worksheetName)))))),
+			'timeout' => 20,
+		));
+		$created = $this->wpgsi_response($return, __METHOD__, "339", "worksheet '" . $worksheetName . "' created.");
+		if(! $created[0]){
+			return $created;
+		}
+		# The cached worksheet lists are out of date now
+		$this->wpgsi_forget_worksheets($spreadsheetID);
+		unset(self::$memoryCache['wpgsi_sheets_list']);
+		delete_transient('wpgsi_sheets_list');
+		# Header row on the new tab
+		$headerRow = array_filter((array) $headerRow, 'strlen');
+		if($headerRow){
+			$this->wpgsi_append_values($spreadsheetID, $worksheetName, array_map('html_entity_decode', (array) $headerRow));
+		}
+		return array(TRUE, "created");
+	}
+
+	/**
+	 * Can the service account open this spreadsheet? Used by the health check.
+	 * @since    3.9.0
+	 * @return   array    array(bool, message, http code, worksheets array)
+	 */
+	public function wpgsi_spreadsheet_access($spreadsheetID = ''){
+		$token = $this->wpgsi_token();
+		if(! isset($token['access_token'])){
+			return array(FALSE, "No valid Google token.", 0, array());
+		}
+		$request = wp_remote_get("https://sheets.googleapis.com/v4/spreadsheets/" . $spreadsheetID . "?fields=sheets.properties", array('headers' => array('Authorization' => 'Bearer ' . $token['access_token']), 'timeout' => 20));
+		$code    = (! is_wp_error($request) AND isset($request['response']['code'])) ? (int) $request['response']['code'] : 0;
+		if($code != 200){
+			return array(FALSE, $this->wpgsi_error_text($code, $request), $code, array());
+		}
+		$body   = json_decode($request['body'], TRUE);
+		$sheets = array();
+		if(isset($body['sheets']) AND is_array($body['sheets'])){
+			foreach($body['sheets'] as $sheet){
+				$sheets[$sheet['properties']['sheetId']] = $sheet['properties']['title'];
+			}
+		}
+		return array(TRUE, "OK", 200, $sheets);
+	}
+
+	/**
+	 * Turns a Google response into array(bool, message, http code) and logs errors.
+	 * @since    3.9.0
+	 */
+	private function wpgsi_response($return, $method, $errorCode, $successText){
+		$code = (! is_wp_error($return) AND isset($return['response']['code'])) ? (int) $return['response']['code'] : 0;
+		if($code >= 200 AND $code < 300){
+			$this->common->wpgsi_log(get_class($this), $method, "200", "SUCCESS: " . $successText);
+			return array(TRUE, $successText, $code);
+		}
+		$message = $this->wpgsi_error_text($code, $return);
+		$this->common->wpgsi_log(get_class($this), $method, $errorCode, "ERROR: " . $message . " " . json_encode($return));
+		return array(FALSE, "ERROR: " . $message, $code);
+	}
+
+	/**
+	 * Short, readable reason for a failed Google request.
+	 * @since    3.9.0
+	 */
+	public function wpgsi_error_text($code, $return = NULL){
+		if($code == 403 OR $code == 404){
+			return "Google can't open this spreadsheet (HTTP " . $code . "). Share the spreadsheet with your service account email.";
+		}
+		if($code == 401){
+			return "Google rejected the token (HTTP 401). Re-save the service account credentials.";
+		}
+		if($code == 429){
+			return "Google rate limit reached (HTTP 429). Try again in a minute.";
+		}
+		if(is_wp_error($return)){
+			return "Request failed: " . $return->get_error_message();
+		}
+		$body = (is_array($return) AND isset($return['body'])) ? json_decode($return['body'], TRUE) : NULL;
+		if(isset($body['error']['message'])){
+			return $body['error']['message'] . " (HTTP " . $code . ")";
+		}
+		return "Unexpected response (HTTP " . $code . ").";
+	}
+
+	/**
+	 * The service account email, used in the "share your sheet" hints.
+	 * @since    3.9.0
+	 * @return   string
+	 */
+	public function wpgsi_service_account_email(){
+		$credential = get_option('wpgsi_google_credential', FALSE);
+		return (is_array($credential) AND isset($credential['client_email'])) ? (string) $credential['client_email'] : '';
 	}
 }
 // SELECT * FROM `wp_posts` WHERE ID = 2272;

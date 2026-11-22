@@ -46,7 +46,7 @@ class Wpgsi {
 		if(defined('WPGSI_VERSION')){
 			$this->version = WPGSI_VERSION;
 		} else {
-			$this->version = '3.8.4';
+			$this->version = '3.8.5';
 		}
 
 		$this->plugin_name = 'wpgsi';
@@ -76,6 +76,21 @@ class Wpgsi {
 		 * The class for common methods that are used in many different Classes.
 		*/ 
 		require_once plugin_dir_path(dirname( __FILE__ )) . 'includes/class-wpgsi-common.php';
+
+		/**
+		 * Pure helper rules: conditions, formats, routing, row building, sheet filters, duplicate claim.
+		*/
+		require_once plugin_dir_path(dirname( __FILE__ )) . 'includes/class-wpgsi-rules.php';
+
+		/**
+		 * The plugin's own tables: log and send queue.
+		*/
+		require_once plugin_dir_path(dirname( __FILE__ )) . 'includes/class-wpgsi-store.php';
+
+		/**
+		 * Extra data sources: Elementor, Jetpack, Everest Forms, MemberPress, LearnDash, EDD, WooCommerce Subscriptions.
+		*/
+		require_once plugin_dir_path(dirname( __FILE__ )) . 'includes/class-wpgsi-sources.php';
 
 		/**
 		 * The class responsible for orchestrating the actions and filters of the core plugin.
@@ -168,10 +183,27 @@ class Wpgsi {
 		$this->loader->add_action('forminator_custom_form_submit_field_data', 	$wpgsi_events, 'wpgsi_forminator_custom_form_submit_field_data', 10, 2);	# forminator custom form submit field data		
 		$this->loader->add_action('fluentform_before_submission_confirmation', 	$wpgsi_events, 'wpgsi_fluentform_before_submission_confirmation', 20, 3);	# fluent form submit field data	
 		$this->loader->add_action('admin_notices',  							$wpgsi_events, 'wpgsi_event_notices');	
-		# Fire the Database 
-		$this->loader->add_action('shutdown',  									$wpgsi_events, 'wpgsi_database_data_update', 300);	
-		
+		# Fire the Database
+		$this->loader->add_action('shutdown',  									$wpgsi_events, 'wpgsi_database_data_update', 300);
+
+		# Extra data sources (Professional)
+		$wpgsi_sources = new Wpgsi_Sources($common, $wpgsi_events);
+		$this->loader->add_action('elementor_pro/forms/new_record', 			$wpgsi_sources, 'wpgsi_elementor_new_record', 30, 2);						# Elementor Pro form submission
+		$this->loader->add_action('grunion_after_feedback_post_inserted', 		$wpgsi_sources, 'wpgsi_jetpack_feedback', 30, 4);							# Jetpack form submission
+		$this->loader->add_action('everest_forms_process_complete', 			$wpgsi_sources, 'wpgsi_everest_complete', 30, 4);							# Everest Forms submission
+		$this->loader->add_action('mepr-event-member-signup-completed', 		$wpgsi_sources, 'wpgsi_mepr_signup', 30, 1);								# MemberPress new member
+		$this->loader->add_action('mepr-event-transaction-completed', 			$wpgsi_sources, 'wpgsi_mepr_transaction', 30, 1);							# MemberPress transaction
+		$this->loader->add_action('mepr-event-subscription-stopped', 			$wpgsi_sources, 'wpgsi_mepr_cancelled', 30, 1);								# MemberPress subscription cancelled
+		$this->loader->add_action('learndash_update_course_access', 			$wpgsi_sources, 'wpgsi_ld_course_access', 30, 4);							# LearnDash enrolled
+		$this->loader->add_action('learndash_course_completed', 				$wpgsi_sources, 'wpgsi_ld_course_completed', 30, 1);						# LearnDash course completed
+		$this->loader->add_action('learndash_lesson_completed', 				$wpgsi_sources, 'wpgsi_ld_lesson_completed', 30, 1);						# LearnDash lesson completed
+		$this->loader->add_action('learndash_quiz_completed', 					$wpgsi_sources, 'wpgsi_ld_quiz_completed', 30, 2);							# LearnDash quiz completed
+		$this->loader->add_action('edd_complete_purchase', 						$wpgsi_sources, 'wpgsi_edd_purchase', 30, 1);								# Easy Digital Downloads purchase
+		$this->loader->add_action('woocommerce_subscription_status_updated', 	$wpgsi_sources, 'wpgsi_wcs_status', 30, 3);									# WooCommerce Subscriptions status
+
 		$plugin_admin = new Wpgsi_Admin($this->get_plugin_name(), $this->get_version(), $googleSheet, $common);
+		$plugin_admin->wpgsi_events = $wpgsi_events;
+		$plugin_admin->sources = $wpgsi_sources;
 		$this->loader->add_action('init', 										$plugin_admin, 'wpgsi_customPostType');										# creating custom post type on wpgsiIntegration
 		$this->loader->add_action('admin_enqueue_scripts', 						$plugin_admin, 'wpgsi_enqueue_styles',	50);								# enqueue style sheet 
 		$this->loader->add_action('admin_enqueue_scripts', 						$plugin_admin, 'wpgsi_enqueue_scripts',	50);								# enqueue_scripts Javascript 
@@ -183,10 +215,24 @@ class Wpgsi {
 		$this->loader->add_action('wp_ajax_wpgsi_createSheetColumnTitles',		$plugin_admin, 'wpgsi_createSheetColumnTitles');							# AJAX  || change Remote Update Status >> 
 		$this->loader->add_filter('plugin_action_links',						$plugin_admin, 'wpgsi_action_link', 10, 2);									# plugin action links	
 
-		$this->loader->add_action('wpgsi_khatas',  								$plugin_admin, 'wpgsi_SendToGS', 10, 4);									# Core event Function 
+		$this->loader->add_action('wp_ajax_wpgsi_sendTestRow',					$plugin_admin, 'wpgsi_sendTestRow');										# AJAX  || Send test row
+		$this->loader->add_action('wp_ajax_wpgsi_backfill',						$plugin_admin, 'wpgsi_backfill');											# AJAX  || Send past data, one batch
+		$this->loader->add_action('admin_post_wpgsi_duplicate',					$plugin_admin, 'wpgsi_duplicate_integration');								# Duplicate integration
+		$this->loader->add_action('admin_post_wpgsi_retry_log',					$plugin_admin, 'wpgsi_retry_log');											# Retry a failed row from the log
+
+		# Log & queue tables (created / updated when the plugin version needs it)
+		$this->loader->add_action('plugins_loaded',								'Wpgsi_Store', 'maybe_install', 5);
+		# Send queue: right after the request, plus a 1-minute cron for retries
+		$this->loader->add_action('shutdown',									$plugin_admin, 'wpgsi_queue_shutdown', 400);								# after wpgsi_database_data_update (300), which can queue rows
+		$this->loader->add_filter('cron_schedules',								$plugin_admin, 'wpgsi_queue_cron_schedule');
+		$this->loader->add_action('init',										$plugin_admin, 'wpgsi_queue_schedule');
+		$this->loader->add_action('wpgsi_queue_cron',							$plugin_admin, 'wpgsi_queue_cron');
+
+		$this->loader->add_action('wpgsi_khatas',  								$plugin_admin, 'wpgsi_SendToGS', 10, 4);									# Core event Function
 		$this->loader->add_action('admin_notices',  							$plugin_admin, 'wpgsi_admin_notices');										# Admin notice For test And Debug 
 		
 		$wpgsi_update = new Wpgsi_Update($this->get_plugin_name(), $this->get_version(), $googleSheet, $plugin_admin, $common);							    # POST type update
+		$this->loader->add_action('profile_update',  							$wpgsi_update, 'wpgsi_user_modified', 10, 1);								# Two-way sync: users have no modified date of their own
 		$this->loader->add_action('rest_api_init',  							$wpgsi_update, 'wpgsi_register_rest_route');								# Registering REST END Point, This Hook Will register Two Hooks, Two End point.  -accept -updates
 		$this->loader->add_action('admin_notices',  							$wpgsi_update, 'wpgsi_update_notices');										# Admin notice  For test And Debug 	
 		
@@ -196,7 +242,9 @@ class Wpgsi {
 		$this->loader->add_action('admin_menu', 					 			$wpgsi_show, 'wpgsi_show_menu');											# Sub-Menu Page
 		$this->loader->add_action('admin_post_save_google_show',	 			$wpgsi_show, 'wpgsi_save_google_show');									
 		$this->loader->add_action('wp_ajax_wpgsi_ajaxWorksheetData',	 		$wpgsi_show, 'wpgsi_ajaxWorksheetData');																	
-		$this->loader->add_action('init',	 									$wpgsi_show, 'wpgsi_wpShortCode');		
+		$this->loader->add_action('init',	 									$wpgsi_show, 'wpgsi_wpShortCode');
+		$this->loader->add_action('init',	 									$wpgsi_show, 'wpgsi_register_block');										# Gutenberg block
+		$this->loader->add_action('elementor/widgets/register',	 				$wpgsi_show, 'wpgsi_register_elementor_widget');							# Elementor widget
 		# wpgsi cron events 
 		$this->loader->add_action('cron_schedules',  							$wpgsi_show, 'wpgsi_add_cron_schedule');									
 		$this->loader->add_action('init',	 									$wpgsi_show, 'wpgsi_wp_next_scheduled');	

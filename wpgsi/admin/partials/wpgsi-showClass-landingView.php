@@ -2,8 +2,16 @@
     <div id="icon-options-general" class="icon32"> </div>
     
     <h2> 
-        <?php esc_attr_e( "Google Sheet table view list", "wpgsi" ); ?> 
-        <a class="button-secondary" href="<?php echo admin_url( 'admin.php?page=wpgsi-show&action=new' ); ?> " title="<?php esc_attr_e( 'Create new sheet table view' ); ?>"><?php esc_attr_e( 'Create new sheet table view' ); ?></a>
+        <?php 
+esc_attr_e( "Google Sheet table view list", "wpgsi" );
+?> 
+        <a class="button-secondary" href="<?php 
+echo admin_url( 'admin.php?page=wpgsi-show&action=new' );
+?> " title="<?php 
+esc_attr_e( 'Create new sheet table view' );
+?>"><?php 
+esc_attr_e( 'Create new sheet table view' );
+?></a>
     </h2>
 
     <div id="wpgsi_google">
@@ -21,78 +29,73 @@
             </thead>
 
             <tbody>
-                <?php
-                    // getting all wpgsiShow custom post
-                    $wpgsiShow = get_posts(array( 
-                                    'post_type'     => 'wpgsiShow',
-                                    'post_status'   => 'any', 
-                                    'posts_per_page'=> -1 ,
-                                )); 
-                    // Looping for creating the row 
-                    foreach ($wpgsiShow as $key => $value) {
-                        $nonce = wp_create_nonce('wpgsi_status_change_' . $value->ID);
-                        echo ($key % 2 ) ? "<tr>" : "<tr class='alternate'>";
-                            # ID
-                            echo "<td>";
-                                echo esc_html($value->ID);
-                                echo"<br>";
-                                echo"<a href='".esc_url(admin_url('admin.php?page=wpgsi-show&action=edit&id=').$value->ID)."'> Edit</a>";
-                                echo"|";
-                                echo" <a href='".esc_url(admin_url('admin.php?page=wpgsi-show&action=delete&id=').$value->ID)."'> Delete</a>";
-                            echo"</td>";
-
-                            #Spreadsheet name
-                            if(isset($value->ID) AND !empty($value->ID)) {
-                                echo "<td>";
-                                    echo esc_html(get_post_meta($value->ID, 'spreadsheetName', true));
-                                    echo"<br>";
-                                    echo"<i style='opacity: 0.5; font-size: .85em;'>" . esc_html(get_post_meta($value->ID, 'spreadsheetID', true)) . "<i>";
-                                echo "</td>";
-                            } else {
-                                echo "<td> -- </td>";
-                            }
-
-                            # Worksheet name
-                            if(isset($value->ID) AND !is_null($value->ID)) {
-                                echo "<td>";
-                                    echo esc_html(get_post_meta($value->ID, 'worksheetName', true));
-                                    echo"<br>";
-                                    echo"<i style='opacity: 0.5; font-size: .85em;'>" . esc_html(get_post_meta($value->ID, 'worksheetID', true)) . "<i>";
-                                echo "</td>";
-                            } else {
-                                echo "<td> -- </td>" ;
-                            }
-
-                            # Sync status
-                            echo"<td style='text-align: center;vertical-align: middle;' >"; 
-                                $syncFrequency = get_post_meta($value->ID, 'syncFrequency', true);
-                                # getting last sync information 
-                                $lastSyncTime = esc_html(get_post_meta($value->ID, 'lastSyncTime', true));
-                                if( $syncFrequency == 'manually'){
-                                    $sync_nonce = wp_create_nonce('wpgsi_sync_' . $value->ID);
-                                    echo"<a class='button-secondary' title='last sync " . $lastSyncTime . "' href='admin.php?page=wpgsi-show&action=sync&id=" . esc_html($value->ID) . "&_wpnonce=" . $sync_nonce . "' > click to sync Google sheet </a>";
-                                } else {
-                                    if(isset($this->syncFrequency[$syncFrequency])){
-                                        echo esc_html($this->syncFrequency[$syncFrequency]);
-                                    }
-                                    echo"<br>";
-                                    # check and Balance 
-                                    if( $lastSyncTime ){ 
-                                        echo"<i style='opacity: 0.5; font-size: .85em;'>last sync " . $lastSyncTime ."</i>";
-                                    }
-                                }
-                            echo"</td>";
-
-                            # Showing shotcode 
-                            echo"<td style='text-align: center;vertical-align: middle;' title='Copy this shortcode and paste it into Page or Post.'> <code> [wpgsi id=\"". esc_html($value->ID) ."\"] </code> </td>";
-                            # change this depends on  post status 
-                            echo"<td style='text-align: center;vertical-align: middle;' title='Enable and Disable sync and display.' >";
-                                echo"<input onclick='window.location=\"admin.php?page=wpgsi-show&action=status&id=" . esc_html($value->ID) . "&_wpnonce=" . $nonce . 
-                                "\"'  type='checkbox' name='status' " . ($value->post_status == 'publish' ? 'checked=checked' : '') . ">";
-                            echo"</td>";
-                        echo"</tr>";
-                    }
-                ?>
+                <?php 
+// getting all wpgsiShow custom post
+$wpgsiShow = get_posts( array(
+    'post_type'      => 'wpgsiShow',
+    'post_status'    => 'any',
+    'posts_per_page' => -1,
+) );
+// Looping for creating the row
+foreach ( $wpgsiShow as $key => $value ) {
+    $nonce = wp_create_nonce( 'wpgsi_status_change_' . $value->ID );
+    echo ( $key % 2 ? "<tr>" : "<tr class='alternate'>" );
+    # ID
+    echo "<td>";
+    echo esc_html( $value->ID );
+    echo "<br>";
+    echo "<a href='" . esc_url( admin_url( 'admin.php?page=wpgsi-show&action=edit&id=' ) . $value->ID ) . "'> Edit</a>";
+    echo "|";
+    echo " <a href='" . esc_url( wp_nonce_url( admin_url( 'admin.php?page=wpgsi-show&action=delete&id=' . absint( $value->ID ) ), 'wpgsi_show_delete_' . absint( $value->ID ) ) ) . "' onclick=\"return confirm('" . esc_js( __( 'Delete this table?', 'wpgsi' ) ) . "');\"> Delete</a>";
+    echo "</td>";
+    #Spreadsheet name
+    if ( isset( $value->ID ) and !empty( $value->ID ) ) {
+        echo "<td>";
+        echo esc_html( get_post_meta( $value->ID, 'spreadsheetName', true ) );
+        echo "<br>";
+        echo "<i style='opacity: 0.5; font-size: .85em;'>" . esc_html( get_post_meta( $value->ID, 'spreadsheetID', true ) ) . "<i>";
+        echo "</td>";
+    } else {
+        echo "<td> -- </td>";
+    }
+    # Worksheet name
+    if ( isset( $value->ID ) and !is_null( $value->ID ) ) {
+        echo "<td>";
+        echo esc_html( get_post_meta( $value->ID, 'worksheetName', true ) );
+        echo "<br>";
+        echo "<i style='opacity: 0.5; font-size: .85em;'>" . esc_html( get_post_meta( $value->ID, 'worksheetID', true ) ) . "<i>";
+        echo "</td>";
+    } else {
+        echo "<td> -- </td>";
+    }
+    # Sync status
+    echo "<td style='text-align: center;vertical-align: middle;' >";
+    $syncFrequency = get_post_meta( $value->ID, 'syncFrequency', true );
+    # getting last sync information
+    $lastSyncTime = esc_html( get_post_meta( $value->ID, 'lastSyncTime', true ) );
+    if ( $syncFrequency == 'manually' ) {
+        $sync_nonce = wp_create_nonce( 'wpgsi_sync_' . $value->ID );
+        echo "<a class='button-secondary' title='last sync " . $lastSyncTime . "' href='admin.php?page=wpgsi-show&action=sync&id=" . esc_html( $value->ID ) . "&_wpnonce=" . $sync_nonce . "' > click to sync Google sheet </a>";
+    } else {
+        if ( isset( $this->syncFrequency[$syncFrequency] ) ) {
+            echo esc_html( $this->syncFrequency[$syncFrequency] );
+        }
+        echo "<br>";
+        # check and Balance
+        if ( $lastSyncTime ) {
+            echo "<i style='opacity: 0.5; font-size: .85em;'>last sync " . $lastSyncTime . "</i>";
+        }
+    }
+    echo "</td>";
+    # Showing shotcode
+    echo "<td style='text-align: center;vertical-align: middle;' title='Copy this shortcode and paste it into Page or Post.'> <code> [wpgsi id=\"" . esc_html( $value->ID ) . "\"] </code> </td>";
+    # change this depends on  post status
+    echo "<td style='text-align: center;vertical-align: middle;' title='Enable and Disable sync and display.' >";
+    echo "<input onclick='window.location=\"admin.php?page=wpgsi-show&action=status&id=" . esc_html( $value->ID ) . "&_wpnonce=" . $nonce . "\"'  type='checkbox' name='status' " . (( $value->post_status == 'publish' ? 'checked=checked' : '' )) . ">";
+    echo "</td>";
+    echo "</tr>";
+}
+?>
             </tbody>
 
             <tfoot>
@@ -106,6 +109,12 @@
                 </tr>
             </tfoot>
         </table>
-        
+        <p class="description">
+            <?php 
+esc_html_e( 'Add a table with the shortcode, the "Google Sheet Table" block, or the Elementor widget.', 'wpgsi' );
+?>
+            <?php 
+?>
+        </p>
     </div>
 </div>

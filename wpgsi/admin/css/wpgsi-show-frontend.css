@@ -1,5 +1,20 @@
-/* Table common style */
-.wpgsi-table {
+/* [wpgsi] front-end table. Everything is scoped to .wpgsi-show so the theme's own tables are not affected. */
+.wpgsi-show {
+    margin: 0 0 1.5em;
+}
+
+.wpgsi-show .wpgsi-toolbar,
+.wpgsi-show .wpgsi-footer {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 0;
+}
+
+/* Table */
+.wpgsi-show .wpgsi-table {
     display: table;
     border-collapse: collapse;
     width: 100%;
@@ -8,50 +23,96 @@
     box-shadow: 0 1px 1px rgb(0 0 0 / 4%);
 }
 
-/* Table th and td style */
-th, td {
-    /* text-align: left; */
+.wpgsi-show .wpgsi-table th,
+.wpgsi-show .wpgsi-table td {
     padding: 8px;
+    text-align: left;
 }
 
-/* Table header column style */
-thead {
+.wpgsi-show .wpgsi-table thead {
     border-bottom: 1px solid #c3c4c7;
 }
 
-/* Striped Table style  */
-tbody>tr:nth-child(odd) {
+.wpgsi-show .wpgsi-table tbody > tr:nth-child(odd) {
     background-color: #f2f2f2;
 }
 
-/* row hover effect */
-tbody>tr:hover {
+.wpgsi-show .wpgsi-table tbody > tr:hover {
     background-color: #ebe9eb;
 }
 
-/* footer style  */
-tfoot{
-    border-top: 1px solid #c3c4c7;
+.wpgsi-show .wpgsi-sortable {
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
 }
 
-/* Dropdown select and search input field Style */
-#showNumberOfRowsDropdown, #searchFieldID{
+.wpgsi-show .wpgsi-sort {
+    font-size: 0.75em;
+    opacity: 0.7;
+}
+
+/* Inputs: rows per page, search, sort */
+.wpgsi-show .wpgsi-input {
     box-shadow: 0 0 0 transparent;
     border-radius: 4px;
     border: 1px solid #8c8f94;
     background-color: #fff;
     color: #2c3338;
-    margin: 0 0 0 8px;
-    padding: 0;
     padding: 0 8px;
     line-height: 2;
     min-height: 30px;
 }
 
-/* Display table next and Previous button style */
-#movePrevious, #moveNext{
-    color: #2C3539;
-    transition-property: border, background, color;
-    transition-duration: .05s;
-    transition-timing-function: ease-in-out;
+/* Previous / Next */
+.wpgsi-show .wpgsi-pager a {
+    color: #2c3539;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+/* Cards layout */
+.wpgsi-show .wpgsi-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 12px;
+}
+
+.wpgsi-show .wpgsi-card {
+    background: #fff;
+    border: 1px solid #c3c4c7;
+    border-radius: 4px;
+    padding: 12px;
+}
+
+.wpgsi-show .wpgsi-card-row {
+    padding: 2px 0;
+}
+
+.wpgsi-show .wpgsi-card-label {
+    display: block;
+    font-size: 0.8em;
+    opacity: 0.7;
+}
+
+/* List layout */
+.wpgsi-show .wpgsi-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border-top: 1px solid #c3c4c7;
+}
+
+.wpgsi-show .wpgsi-list li {
+    padding: 8px 4px;
+    border-bottom: 1px solid #c3c4c7;
+}
+
+.wpgsi-show .wpgsi-list-meta {
+    opacity: 0.75;
+}
+
+.wpgsi-show .wpgsi-empty {
+    padding: 12px 4px;
+    opacity: 0.7;
 }

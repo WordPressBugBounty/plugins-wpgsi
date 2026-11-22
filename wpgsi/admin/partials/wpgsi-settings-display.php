@@ -55,6 +55,11 @@ if ( isset( $credential['client_email'] ) ) {
             <span style='float:right; padding-right:25px;'><a href="<?php 
 echo admin_url( 'admin.php?page=wpgsi-settings&action=log' );
 ?>" style='text-decoration: none;font-style: italic;'  >  log for good ! log page. </a> </span>
+            <span style='float:right; padding-right:25px;'><a href="<?php 
+echo admin_url( 'admin.php?page=wpgsi-settings&action=health' );
+?>" style='text-decoration: none;font-style: italic;'  > <?php 
+esc_html_e( 'health check', 'wpgsi' );
+?> </a> </span>
         </form> <br><br>  
         <p>
             <i>

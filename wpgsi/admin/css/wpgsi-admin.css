@@ -1,5 +1,71 @@
 /**
- * All of the CSS for your admin-specific functionality should be
- * included in this file.
+ * Admin styles. Plain WP admin look (postbox, form-table, widefat), only spacing and a few details added.
  */
 
+/* Integration form (new / edit): three numbered cards */
+.wpgsi-form .wpgsi-back { margin-left: 4px; }
+.wpgsi-form #vuejs-app-div { max-width: 1000px; margin-top: 16px; }
+.wpgsi-form .wpgsi-card { margin-bottom: 16px; }
+.wpgsi-form .wpgsi-card .postbox-header { padding: 0 12px; min-height: 44px; gap: 12px; }
+.wpgsi-form .wpgsi-card .postbox-header h2 { display: flex; align-items: center; gap: 8px; padding: 10px 0; margin: 0; font-size: 14px; flex: 1; }
+.wpgsi-form .wpgsi-card .inside { margin: 0; padding: 0 12px 4px; }
+.wpgsi-form .wpgsi-card .form-table { margin-top: 0; }
+.wpgsi-form .wpgsi-card .form-table th { width: 170px; padding-left: 0; font-weight: 400; color: #1d2327; }
+.wpgsi-form .wpgsi-step { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; background: #f0f6fc; color: #2271b1; border: 1px solid #c5d9ed; font-size: 12px; font-weight: 600; line-height: 1; flex: none; }
+.wpgsi-form .wpgsi-card-note { color: #646970; font-size: 12px; white-space: nowrap; }
+.wpgsi-form .spinner { float: none; vertical-align: middle; margin: 0 0 0 6px; }
+.wpgsi-form .wpgsi-share-hint .button-small { min-height: 24px; line-height: 22px; padding: 0 8px; }
+
+/* Step 2: one line per sheet column */
+.wpgsi-form .wpgsi-map { border: 0; border-top: 1px solid #c3c4c7; box-shadow: none; }
+.wpgsi-form .wpgsi-map th, .wpgsi-form .wpgsi-map td { padding: 8px 12px; vertical-align: middle; }
+.wpgsi-form .wpgsi-map thead th { font-size: 12px; color: #646970; }
+.wpgsi-form .wpgsi-map .wpgsi-map-col { width: 190px; }
+.wpgsi-form .wpgsi-map .wpgsi-map-format { width: 170px; }
+.wpgsi-form .wpgsi-map .wpgsi-map-format select { width: 100%; }
+.wpgsi-form .wpgsi-letter { display: inline-block; min-width: 18px; color: #646970; font-weight: 600; }
+.wpgsi-form .wpgsi-value { display: flex; gap: 6px; }
+.wpgsi-form .wpgsi-value input[type="text"] { flex: 1; min-width: 0; }
+.wpgsi-form .wpgsi-value .wpgsi-add-field { flex: none; width: 96px; color: #2271b1; }
+
+/* Row preview */
+.wpgsi-form .wpgsi-preview { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 10px 12px; border-top: 1px solid #c3c4c7; background: #f6f7f7; }
+.wpgsi-form .wpgsi-preview-label { color: #646970; font-size: 12px; margin-right: 4px; }
+.wpgsi-form .wpgsi-preview-label .dashicons { font-size: 16px; width: 16px; height: 16px; vertical-align: text-bottom; }
+.wpgsi-form .wpgsi-preview-cell { background: #fff; border: 1px solid #dcdcde; border-radius: 3px; padding: 2px 8px; font-size: 12px; }
+.wpgsi-form .wpgsi-preview-cell b { color: #646970; margin-right: 4px; }
+.wpgsi-form .wpgsi-preview-cell em { color: #2271b1; font-style: normal; margin-left: 6px; }
+.wpgsi-form .wpgsi-preview-cell.is-empty { color: #8c8f94; font-style: italic; }
+.wpgsi-form .wpgsi-preview-text { white-space: pre-wrap; }
+.wpgsi-form .wpgsi-chip { display: inline-flex; align-items: center; gap: 2px; margin: 0 1px; padding: 0 2px 0 6px; border-radius: 3px; background: #f0f6fc; color: #1d2327; }
+.wpgsi-form .wpgsi-chip:not(:has(select)) { padding-right: 6px; }
+.wpgsi-form .wpgsi-chip .wpgsi-chip-format { min-height: 20px; height: 20px; line-height: 18px; padding: 0 16px 0 4px; font-size: 11px; border: 0; background-color: transparent; background-position: right 2px top 55%; background-size: 12px; color: #646970; box-shadow: none; max-width: 120px; }
+.wpgsi-form .wpgsi-chip .wpgsi-chip-format:focus { box-shadow: 0 0 0 1px #2271b1; }
+.wpgsi-form .wpgsi-chip.has-format { background: #e7f2fa; }
+.wpgsi-form .wpgsi-chip.has-format .wpgsi-chip-format { color: #2271b1; font-weight: 600; }
+.wpgsi-form .wpgsi-preview-hint { margin-left: auto; color: #646970; font-size: 12px; }
+.wpgsi-form .wpgsi-preview-hint code { font-size: 11px; padding: 1px 4px; }
+
+/* Step 3: options, folded with a summary */
+.wpgsi-form .wpgsi-options-toggle { display: flex; align-items: center; gap: 8px; width: 100%; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.wpgsi-form .wpgsi-options-toggle:focus-visible { outline: 2px solid #2271b1; outline-offset: 2px; border-radius: 2px; }
+.wpgsi-form .wpgsi-options-toggle .dashicons { margin-left: auto; color: #646970; }
+.wpgsi-form .wpgsi-summary { color: #646970; font-weight: 400; font-size: 12px; }
+.wpgsi-form .wpgsi-condition { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
+.wpgsi-form .wpgsi-remove { color: #b32d2e; text-decoration: none; }
+.wpgsi-form .wpgsi-remove .dashicons { vertical-align: middle; }
+.wpgsi-form .wpgsi-condition-match { margin: 0 0 8px; }
+.wpgsi-form .button .dashicons { font-size: 16px; width: 16px; height: 16px; vertical-align: text-bottom; }
+
+/* Actions */
+.wpgsi-form p.submit { display: flex; align-items: center; gap: 14px; padding-top: 0; }
+.wpgsi-form .wpgsi-cancel { color: #646970; text-decoration: none; }
+.wpgsi-form .wpgsi-cancel:hover { color: #b32d2e; }
+
+@media screen and (max-width: 782px) {
+	.wpgsi-form .wpgsi-card-note { display: none; }
+	.wpgsi-form .wpgsi-summary { display: none; }
+	.wpgsi-form .wpgsi-map .wpgsi-map-col { width: 90px; }
+	.wpgsi-form .wpgsi-map .wpgsi-map-format { width: 110px; }
+	.wpgsi-form .wpgsi-card .form-table th { width: auto; padding-bottom: 0; }
+}

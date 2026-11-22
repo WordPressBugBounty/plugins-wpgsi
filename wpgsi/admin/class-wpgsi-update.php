@@ -91,6 +91,71 @@ class Wpgsi_Update {
      * @since    	3.6.0
      * @return 	   	array 	Integrations details.
      */
+    /**
+     * Two-way sync (Professional): may this sheet row overwrite the WordPress item?
+     * Uses the integration's conflict setting (sheet | wordpress | newest), see Wpgsi_Rules::conflict_decision().
+     * Skipped rows are logged.
+     * @since    3.9.0
+     * @param    int      $integrationID
+     * @param    string   $type         post | user
+     * @param    int      $objectID
+     * @param    array    $row          The saved row (mainData, metaData, sheetTime).
+     * @return   bool     TRUE = apply the row.
+     */
+    public function wpgsi_sheet_may_update(
+        $integrationID,
+        $type,
+        $objectID,
+        $row
+    ) {
+        $mode = 'sheet';
+        if ( $mode === 'sheet' ) {
+            return TRUE;
+        }
+        $objectID = absint( $objectID );
+        if ( $type === 'user' ) {
+            $syncedAt = (int) get_user_meta( $objectID, '_wpgsi_synced_at', TRUE );
+            $wpChangedAt = (int) get_user_meta( $objectID, '_wpgsi_modified_at', TRUE );
+        } else {
+            $syncedAt = (int) get_post_meta( $objectID, '_wpgsi_synced_at', TRUE );
+            $modified = get_post_field( 'post_modified_gmt', $objectID );
+            $wpChangedAt = ( ($modified and $modified !== '0000-00-00 00:00:00') ? (int) strtotime( $modified . ' UTC' ) : 0 );
+        }
+        $sheetChangedAt = ( isset( $row['sheetTime'] ) ? (int) $row['sheetTime'] : 0 );
+        if ( Wpgsi_Rules::conflict_decision(
+            $mode,
+            $syncedAt,
+            $wpChangedAt,
+            $sheetChangedAt
+        ) === 'apply' ) {
+            return TRUE;
+        }
+        $this->common->wpgsi_log(
+            get_class( $this ),
+            __METHOD__,
+            "340",
+            "SKIPPED: " . $type . " " . $objectID . " changed in WordPress after the last sync, so the sheet row was not applied (conflict setting: " . (( $mode === 'wordpress' ? 'WordPress wins' : 'newest change wins' )) . ").",
+            array(
+                "integration_id" => $integrationID,
+            )
+        );
+        return FALSE;
+    }
+
+    /**
+     * Remembers that a WordPress item was just updated from the sheet (two-way sync bookkeeping).
+     * @since    3.9.0
+     */
+    public function wpgsi_sheet_synced( $type, $objectID ) {
+    }
+
+    /**
+     * profile_update: users have no "modified" date in WordPress, so keep one for the conflict check.
+     * @since    3.9.0
+     */
+    public function wpgsi_user_modified( $userID ) {
+    }
+
     public function wpgsi_register_rest_route() {
         # For receiving data and saving that to option table
         register_rest_route( 'wpgsi', '/accept', array(
@@ -639,14 +704,18 @@ class Wpgsi_Update {
                     $mainData['category'] = ( !empty( $relatedData[1]['category'] ) ? wp_kses_post( $relatedData[1]['category'] ) : "" );
                 }
                 #--------------------------------------------------------   For meta data for post/page   -----------------------------------------------------------------
-                if ( $post_excerpt['DataSourceID'] == 'wordpress_page' ) {
-                    foreach ( $this->adminClass->wpgsi_pages_metaKeys()[1] as $metaKey ) {
+                # The metaKeys functions return array(FALSE, "error text") when there are no keys, so check for an array
+                $metaKeys = ( $post_excerpt['DataSourceID'] == 'wordpress_page' ? $this->adminClass->wpgsi_pages_metaKeys() : $this->adminClass->wpgsi_posts_metaKeys() );
+                if ( !$metaKeys[0] or !is_array( $metaKeys[1] ) ) {
+                    # no meta keys on this site
+                } elseif ( $post_excerpt['DataSourceID'] == 'wordpress_page' ) {
+                    foreach ( $metaKeys[1] as $metaKey ) {
                         if ( isset( $relatedData[1][$metaKey] ) ) {
                             $metaData[$metaKey] = ( !empty( $relatedData[1][$metaKey] ) ? wp_kses_post( $relatedData[1][$metaKey] ) : "" );
                         }
                     }
                 } else {
-                    foreach ( $this->adminClass->wpgsi_posts_metaKeys()[1] as $metaKey ) {
+                    foreach ( $metaKeys[1] as $metaKey ) {
                         if ( isset( $relatedData[1][$metaKey] ) ) {
                             $metaData[$metaKey] = ( !empty( $relatedData[1][$metaKey] ) ? wp_kses_post( $relatedData[1][$metaKey] ) : "" );
                         }
@@ -670,8 +739,9 @@ class Wpgsi_Update {
             }
             # Adding Every Row Data to Main POST ARRAY
             $processedData[] = array(
-                "mainData" => $mainData,
-                "metaData" => $metaData,
+                "mainData"  => $mainData,
+                "metaData"  => $metaData,
+                "sheetTime" => ( (isset( $data['rowTimes'][$key] ) and is_numeric( $data['rowTimes'][$key] )) ? (int) $data['rowTimes'][$key] : 0 ),
             );
         }
         # Separate Post Default Data And Meta Data
@@ -858,7 +928,8 @@ class Wpgsi_Update {
                             "321",
                             "ERROR: there is no  user on the site  with this id: " . $dataArray['mainData']['ID']
                         );
-                        # skip  this entry
+                        # skip this entry, and remove it so the next /update call doesn't try it again
+                        unset($savedData[$key]);
                         continue;
                     }
                 }
@@ -933,12 +1004,23 @@ class Wpgsi_Update {
                             "325",
                             "ERROR: there is no  Post on the site with this id: " . $dataArray['mainData']['ID']
                         );
-                        # skip  this entry
+                        # skip this entry, and remove it so the next /update call doesn't try it again
+                        unset($savedData[$key]);
                         continue;
                     }
                 }
                 # if ID set and not empty than update the user # if ID is not set or empty.
                 if ( isset( $dataArray['mainData']['ID'] ) and !empty( $dataArray['mainData']['ID'] ) ) {
+                    # Two-way sync: skip when the item changed in WordPress since the last sync (conflict setting)
+                    if ( !$this->wpgsi_sheet_may_update(
+                        $integration_id,
+                        'post',
+                        $dataArray['mainData']['ID'],
+                        $dataArray
+                    ) ) {
+                        unset($savedData[$key]);
+                        continue;
+                    }
                     # updating existing post
                     $r = wp_update_post( $dataArray['mainData'] );
                     if ( is_wp_error( $r ) ) {
@@ -950,6 +1032,7 @@ class Wpgsi_Update {
                             "ERROR: post is not updated. " . $r->get_error_message()
                         );
                     } else {
+                        $this->wpgsi_sheet_synced( 'post', $dataArray['mainData']['ID'] );
                         # user profile is updated now update the meta data
                         foreach ( $dataArray['metaData'] as $meta_key => $meta_value ) {
                             update_post_meta( $dataArray['mainData']['ID'], $meta_key, $meta_value );
@@ -1105,12 +1188,23 @@ class Wpgsi_Update {
                             "325",
                             "ERROR: there is no  Post on the site with this id: " . $dataArray['mainData']['ID']
                         );
-                        # skip  this entry
+                        # skip this entry, and remove it so the next /update call doesn't try it again
+                        unset($savedData[$key]);
                         continue;
                     }
                 }
                 # if ID set and not empty than update the user # if ID is not set or empty.
                 if ( isset( $dataArray['mainData']['ID'] ) and !empty( $dataArray['mainData']['ID'] ) ) {
+                    # Two-way sync: skip when the item changed in WordPress since the last sync (conflict setting)
+                    if ( !$this->wpgsi_sheet_may_update(
+                        $integration_id,
+                        'post',
+                        $dataArray['mainData']['ID'],
+                        $dataArray
+                    ) ) {
+                        unset($savedData[$key]);
+                        continue;
+                    }
                     # updating existing post
                     $r = wp_update_post( $dataArray['mainData'] );
                     if ( is_wp_error( $r ) ) {
@@ -1122,6 +1216,7 @@ class Wpgsi_Update {
                             "ERROR: post is not updated. " . $r->get_error_message()
                         );
                     } else {
+                        $this->wpgsi_sheet_synced( 'post', $dataArray['mainData']['ID'] );
                         # user profile is updated now update the meta data
                         foreach ( $dataArray['metaData'] as $meta_key => $meta_value ) {
                             update_post_meta( $dataArray['mainData']['ID'], $meta_key, $meta_value );

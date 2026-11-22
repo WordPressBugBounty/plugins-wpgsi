@@ -3,7 +3,7 @@ Contributors: javmah, freemius
 Tags:spreadsheet,google-sheets,contact-form-7,WooCommerce,automation,Google,
 Requires at least: 5.5.0
 Tested up to: 6.9
-Stable tag: 3.8.4
+Stable tag: 3.8.5
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -47,6 +47,22 @@ ITTF for WordPress Google Spreadsheet Integration.
 
 9. **Google [service account](https://cloud.google.com/iam/docs/service-accounts)  Authentication :** Spreadsheet Integration is the first & only one service account Authenticated plugin in the WordPress plugin repository .
 
+10. **Send test row :** One click sends a row of sample data through an integration and shows Google's answer, so you know the setup works before a real form is submitted.
+
+11. **Health check :** One page shows whether your credentials and token are valid, whether Google can open each integration's spreadsheet and worksheet, and the last send result of every integration.
+
+12. **Background sending with automatic retry :** Rows are sent right after the page finishes, so your visitors never wait for Google. If Google is down or busy, the row is retried automatically (after 1, 5, 15 minutes, 1 and 6 hours). Nothing is lost.
+
+13. **Never sends the same row twice :** Double submissions and double clicks are caught, even when they arrive at the same moment.
+
+14. **Better log :** Filter the log by success or error, by integration, or by text, and send a failed row again with one click.
+
+15. **Duplicate integration :** Copy an integration and change only what's different, like the form or the sheet.
+
+16. **Share hint :** If a spreadsheet isn't shared with your service account, the plugin shows the exact email address to share it with, with a copy button.
+
+17. **Google Sheet Table block & Elementor widget :** Add a synced Google Sheet table with the block editor or Elementor, as well as the shortcode. Tables are searchable, sortable (numbers sort as numbers) and work with any language.
+
 > 'The professional version of this plugin is also the Best plugin for integrating WooCommerce with Google Sheets. It supports almost all data sources of WooCommerce. You can easily sync WooCommerce event data to Google Sheets and be able to bulk update wooCommerce products from Google Sheets. You can use the professional version for 7 days as a free trial.'
 
 
@@ -82,7 +98,7 @@ ITTF for WordPress Google Spreadsheet Integration.
 
 * WooCommerce new product to Google Sheets (most of the Fields not all).
 
-* Display Google sheet on your WordPress Page and Post as a searchable and sortable table with daily auto sync.
+* Display Google sheet on your WordPress Page and Post as a searchable and sortable table with daily auto sync, using the shortcode, the Google Sheet Table block or the Elementor widget.
 
 
 
@@ -152,6 +168,33 @@ ITTF for WordPress Google Spreadsheet Integration.
 17. **[more option on Google sheet sync [PRO]]:** Professional version supports More Frequency on google sheet sync and display as a Table in WordPress Page and Post.
 
 
+18. **[Update existing row [PRO]]:** Match on a column like an order ID or an email. When the value is already in the sheet, that row is updated instead of adding a new one. Perfect for WooCommerce orders that change status.
+
+
+19. **[Conditions [PRO]]:** Only send when the data matches your rules, for example order total is greater than 100, or country is Bangladesh. Match all conditions or any one of them.
+
+
+20. **[Column formats [PRO]]:** Format each column before it is sent: UPPERCASE, lowercase, Title Case, trim spaces, number, money (0.00) and several date formats.
+
+
+21. **[Worksheet routing [PRO]]:** Send each month to its own tab (Orders-2026-11), or name the tab after a field value, for example one tab per product category. Missing tabs are created with the column titles.
+
+
+22. **[Send past data [PRO]]:** Send existing users, posts, pages, custom post types, comments, WooCommerce products and orders from a date range to the sheet, not only new ones.
+
+
+23. **[Two-way sync with conflict handling [PRO]]:** When updating WordPress from the sheet, choose who wins if the same item changed on both sides: the sheet, WordPress, or the newest change. Skipped rows are listed in the log.
+
+
+24. **[Better "Update Site" menu in Google Sheets [PRO]]:** Update WordPress from all rows or only the rows you selected, see progress while it runs, and turn on change tracking so "newest change wins" knows when each row was edited.
+
+
+25. **[Sheet table columns, filters & layouts [PRO]]:** Show only some columns, filter rows (for example Status=Active;Price>10), and show the table as cards or a list: `[wpgsi id="5" columns="A,C" filter="Status=Active" layout="cards"]`.
+
+
+26. **[New data sources (beta) [PRO]]:** [Elementor Pro Forms](https://elementor.com/features/form-builder/), [Jetpack Forms](https://wordpress.org/plugins/jetpack/), [Everest Forms](https://wordpress.org/plugins/everest-forms/), [MemberPress](https://memberpress.com/) (new member, transaction, cancellation), [LearnDash](https://www.learndash.com/) (enrolled, course / lesson / quiz completed), [Easy Digital Downloads](https://wordpress.org/plugins/easy-digital-downloads/) purchases and [WooCommerce Subscriptions](https://woocommerce.com/products/woocommerce-subscriptions/) status changes.
+
+
 == Installation ==
 
 = Modern Way: =
@@ -168,8 +211,23 @@ ITTF for WordPress Google Spreadsheet Integration.
 
 == Frequently Asked Questions ==
 
-=  Where does it save logs and service account credentials?  = 
- It saves those data in the installed site database. 
+=  Where does it save logs and service account credentials?  =
+ It saves those data in the installed site database. Since 3.9.0 the log has its own database table and keeps the newest 500 entries.
+
+=  A row didn't arrive in my Google Sheet. What should I check?  =
+ Open Settings, then "health check". It shows whether Google can open each integration's spreadsheet, and the last send result. Rows that failed are retried automatically; if all retries fail, the row is in the log with a "Retry" button. Most problems are a spreadsheet that isn't shared with the service account email (as Editor).
+
+=  Will a slow Google connection slow down my site?  =
+ No. Since 3.9.0 rows are queued and sent right after the page has finished loading, and retried in the background if Google doesn't answer.
+
+=  What happens if a form is submitted twice?  =
+ The same row is sent only once. Identical rows for the same integration within 60 seconds are treated as duplicates.
+
+=  Can it update an existing row instead of adding a new one?  =
+ Yes, in the Professional version. Open the integration, choose "Update existing row" and the column to match on, like an order ID or email.
+
+=  How do I show only some columns or rows of a sheet table?  =
+ In the Professional version add columns and filter to the shortcode, for example `[wpgsi id="5" columns="Name,Price" filter="Status=Active"]`, or use the settings of the Google Sheet Table block or Elementor widget.
 
 =  Does this plugin support Update WordPress Post from Google Sheet?  = 
  Version 3.6.0 support update WordPress Post and page from google sheet. 
@@ -205,6 +263,35 @@ ITTF for WordPress Google Spreadsheet Integration.
 9. Service account credentials.
 
 == Changelog ==
+
+= v3.8.5 (22 November, 2026) =
+* Security: Fixed a cross-site request forgery (CSRF) issue in the "Show Google Sheet as a table" delete action. Deleting now requires a valid nonce and administrator permission, and only the plugin's own items can be deleted. Reported by peaceba, coordinated by pnn219 and viethoang2508. Thank you for the responsible disclosure.
+* Security: Integration delete and bulk delete now only delete the plugin's own integrations.
+* New: Cleaner integration form: three steps, "+ Field" inserts a field at the cursor, row preview.
+* New [PRO]: Format one field inside a cell, like {{displayName|upper}}, from the field's chip in the row preview. Saved integrations work as before.
+* New: Send test row, from the integrations list.
+* New: Health check page (credentials, token, spreadsheet access, send queue, last result per integration).
+* New: Background sending with automatic retry. Rows no longer slow down the page, and are retried when Google is down.
+* New: Log filters (status, integration, text) and one-click Retry for failed rows. The log now has its own database table.
+* New: Duplicate integration.
+* New: "Share your spreadsheet with ..." hint with the service account email and a copy button.
+* New: Google Sheet Table block for the block editor, and an Elementor widget.
+* New [PRO]: Update existing row, conditions, column formats and worksheet routing (monthly tabs or tab by field value).
+* New [PRO]: Send past data (users, posts, pages, custom post types, comments, WooCommerce products and orders).
+* New [PRO]: Two-way sync conflict setting (sheet wins, WordPress wins, newest change wins).
+* New [PRO]: Improved Google Sheets "Update Site" menu: all rows or selected rows, progress, change tracking.
+* New [PRO]: Sheet table shortcode options: columns, filter and layout (table, cards, list).
+* New [PRO] (beta): Elementor Pro Forms, Jetpack Forms, Everest Forms, MemberPress, LearnDash, Easy Digital Downloads and WooCommerce Subscriptions as data sources.
+* Improved: Sheet table search, sort and paging: no repeated rows, numbers sort as numbers, non-Latin text works, several tables on one page.
+* Improved: Spreadsheet and worksheet lists are cached; no more internet check on every event.
+* Fix: Google errors (like a spreadsheet that isn't shared) were sometimes logged as success.
+* Fix: A sheet row with a post or user ID that doesn't exist could stop "Update from Google Sheet" from finishing.
+* Fix: PHP warnings during "Update from Google Sheet" on sites without post, page, user or product meta data.
+* Security: One shared check (permission, nonce and item type) for every admin action. The integration status switches could change other posts.
+* Security: The [wpgsi] shortcode only shows sheet tables.
+* Fix: More reliable duplicate-submission prevention, so the same row is never sent to Google Sheets twice.
+* Fix: Settings, sync and integration save now show the correct success or error message.
+* Freemius SDK updated to 2.13.5.
 
 = v3.8.4 (14 February, 2026) =
 * Freemius SDK version Change.

@@ -89,6 +89,35 @@ class Wpgsi_Admin {
      */
     public $common;
 
+    /**
+     * Events object (Wpgsi_Events), used to send past data (backfill) through the normal event code.
+     * Not to be confused with $events above, which is the list of event names.
+     * @since    3.9.0
+     * @var      object
+     */
+    public $wpgsi_events;
+
+    /**
+     * Extra data sources (Elementor, Jetpack, Everest, MemberPress, LearnDash, EDD, WooCommerce Subscriptions).
+     * @since    3.9.0
+     * @var      object
+     */
+    public $sources;
+
+    /**
+     * While sending past data, only this integration receives rows.
+     * @since    3.9.0
+     * @var      int
+     */
+    public $backfillIntegrationID = 0;
+
+    /**
+     * TRUE when this request queued rows, so they are sent at shutdown.
+     * @since    3.9.0
+     * @var      bool
+     */
+    public $queueDirty = FALSE;
+
     # Class Constrictors
     public function __construct(
         $plugin_name,
@@ -116,11 +145,12 @@ class Wpgsi_Admin {
 
     # Register the stylesheets for the admin area.
     public function wpgsi_enqueue_styles() {
+        # Version by file time, so an update never serves the old file from the browser cache
         wp_enqueue_style(
             $this->plugin_name,
             plugin_dir_url( __FILE__ ) . 'css/wpgsi-admin.css',
             array(),
-            $this->version,
+            $this->version . '.' . filemtime( plugin_dir_path( __FILE__ ) . 'css/wpgsi-admin.css' ),
             'all'
         );
     }
@@ -481,7 +511,7 @@ class Wpgsi_Admin {
                 'wpgsi-admin',
                 plugin_dir_url( __FILE__ ) . 'js/wpgsi-admin.js',
                 array('vue'),
-                '0.1',
+                $this->version . '.' . filemtime( plugin_dir_path( __FILE__ ) . 'js/wpgsi-admin.js' ),
                 TRUE
             );
             if ( isset( $_GET["action"], $_GET["id"] ) ) {
@@ -505,6 +535,8 @@ class Wpgsi_Admin {
                         "Relations"             => ( isset( $Integration[1]["Relations"] ) ? $Integration[1]["Relations"] : '' ),
                         "GoogleSpreadsheets"    => json_encode( $this->wpgsi_GoogleSpreadsheets()[1] ),
                         'nonce'                 => wp_create_nonce( 'wpgsiProNonce' ),
+                        "Options"               => json_encode( $this->wpgsi_integration_options( absint( $_GET["id"] ) ) ),
+                        "FormatLabels"          => json_encode( $this->wpgsi_format_labels() ),
                     );
                 }
             } else {
@@ -515,6 +547,8 @@ class Wpgsi_Admin {
                     "DataSourceFields"   => json_encode( $this->eventsAndTitles ),
                     "GoogleSpreadsheets" => json_encode( $this->wpgsi_GoogleSpreadsheets()[1] ),
                     'nonce'              => wp_create_nonce( 'wpgsiProNonce' ),
+                    "Options"            => json_encode( Wpgsi_Rules::default_options() ),
+                    "FormatLabels"       => json_encode( $this->wpgsi_format_labels() ),
                 );
             }
             # Localizing js data to the script
@@ -581,6 +615,9 @@ class Wpgsi_Admin {
                     break;
                 case 'remoteUpdate':
                     ( $IntegrationID ? $this->wpgsi_remoteUpdate( $IntegrationID ) : $this->wpgsi_connections() );
+                    break;
+                case 'backfill':
+                    ( $IntegrationID ? $this->wpgsi_backfill_view( $IntegrationID ) : $this->wpgsi_connections() );
                     break;
                 default:
                     $this->wpgsi_connections();
@@ -693,17 +730,40 @@ class Wpgsi_Admin {
      * @return 	   	array 		Integrations details.
      */
     public function wpgsi_new_integration() {
-        if ( @fsockopen( 'www.google.com', 80 ) ) {
-            require_once plugin_dir_path( dirname( __FILE__ ) ) . 'admin/partials/wpgsi-new-integration-display.php';
-        } else {
-            $this->common->wpgsi_log(
-                get_class( $this ),
-                __METHOD__,
-                "501",
-                "ERROR: No internet connection."
-            );
-            echo "<h3> No internet connection. Sorry ! you can't create a integrations now.</h3>";
-            return array(FALSE, "ERROR: No internet connection.");
+        # No fsockopen() test any more (since 3.9.0); a failed spreadsheet list is reported instead
+        $this->wpgsi_spreadsheets_notice();
+        require_once plugin_dir_path( dirname( __FILE__ ) ) . 'admin/partials/wpgsi-new-integration-display.php';
+    }
+
+    /**
+     * Labels of the per-column value formats, used by the format select and the row preview.
+     * Keys must match Wpgsi_Rules::format_value().
+     * @since    	3.9.0
+     * @return 	   	array 		format key => label
+     */
+    public function wpgsi_format_labels() {
+        return array(
+            'trim'     => __( 'Trim spaces', 'wpgsi' ),
+            'upper'    => __( 'UPPERCASE', 'wpgsi' ),
+            'lower'    => __( 'lowercase', 'wpgsi' ),
+            'title'    => __( 'Title Case', 'wpgsi' ),
+            'number'   => __( 'Number', 'wpgsi' ),
+            'money'    => __( 'Money (0.00)', 'wpgsi' ),
+            'date_ymd' => __( 'Date YYYY-MM-DD', 'wpgsi' ),
+            'date_dmy' => __( 'Date DD/MM/YYYY', 'wpgsi' ),
+            'date_mdy' => __( 'Date MM/DD/YYYY', 'wpgsi' ),
+            'datetime' => __( 'Date and time', 'wpgsi' ),
+        );
+    }
+
+    /**
+     * Notice when the spreadsheet list could not be loaded from Google (no internet, bad credentials).
+     * @since    	3.9.0
+     */
+    private function wpgsi_spreadsheets_notice() {
+        $spreadsheets = $this->wpgsi_GoogleSpreadsheets();
+        if ( !$spreadsheets[0] ) {
+            echo "<div class='notice notice-error inline' style='margin: 15px 20px 0 0;'><p>" . esc_html__( 'Could not load your spreadsheets from Google. Check the internet connection and the health check on the Settings page.', 'wpgsi' ) . "</p></div>";
         }
     }
 
@@ -713,18 +773,9 @@ class Wpgsi_Admin {
      * @return 	   	array 		Integrations details  .
      */
     public function wpgsi_edit_integration( $id = '' ) {
-        if ( @fsockopen( 'www.google.com', 80 ) ) {
-            require_once plugin_dir_path( dirname( __FILE__ ) ) . 'admin/partials/wpgsi-edit-integration-display.php';
-        } else {
-            $this->common->wpgsi_log(
-                get_class( $this ),
-                __METHOD__,
-                "502",
-                "ERROR: No internet connection."
-            );
-            echo "<h3> No internet connection. Sorry ! you can't edit a integrations now. </h3>";
-            return array(FALSE, "ERROR: No internet connection.");
-        }
+        # No fsockopen() test any more (since 3.9.0); a failed spreadsheet list is reported instead
+        $this->wpgsi_spreadsheets_notice();
+        require_once plugin_dir_path( dirname( __FILE__ ) ) . 'admin/partials/wpgsi-edit-integration-display.php';
     }
 
     /**
@@ -733,17 +784,7 @@ class Wpgsi_Admin {
      * @return 	   	array    Integrations details.
      */
     public function wpgsi_GoogleSpreadsheets() {
-        # Internet Connection Testing .
-        if ( !@fsockopen( 'www.google.com', 80 ) ) {
-            $this->common->wpgsi_log(
-                get_class( $this ),
-                __METHOD__,
-                "503",
-                "ERROR: No internet connection !"
-            );
-            return array(FALSE, "ERROR: No internet connection !");
-        }
-        # getting spreadsheets and Worksheets
+        # getting spreadsheets and Worksheets (cached; no fsockopen() test since 3.9.0)
         $r = $this->googleSheet->wpgsi_spreadsheetsAndWorksheets();
         if ( isset( $r[0] ) && $r[0] ) {
             return $r;
@@ -766,20 +807,15 @@ class Wpgsi_Admin {
     public function wpgsi_changeIntegrationStatus() {
         #
         if ( function_exists( 'current_user_can' ) && current_user_can( 'administrator' ) && current_user_can( 'publish_posts' ) && current_user_can( 'publish_pages' ) && current_user_can( 'edit_posts' ) && current_user_can( 'edit_others_posts' ) ) {
-            check_ajax_referer( 'wpgsi_ajax_nonce', 'wpgsi_nonce' );
-            # Checking  SpreadsheetID is set or not
-            if ( !isset( $_POST['integrationID'] ) or !is_numeric( $_POST['integrationID'] ) ) {
-                $this->common->wpgsi_log(
-                    get_class( $this ),
-                    __METHOD__,
-                    "530",
-                    "ERROR : integrationID is not set."
-                );
-                echo "ERROR: integrationID is not set.";
-                exit;
-            }
+            # Capability + nonce + only integration posts
+            $this->common->wpgsi_verify_request( 'wpgsi_ajax_nonce', array(
+                'nonce_field' => 'wpgsi_nonce',
+                'post_type'   => 'wpgsiIntegration',
+                'id'          => ( isset( $_POST['integrationID'] ) ? absint( $_POST['integrationID'] ) : 0 ),
+                'ajax'        => TRUE,
+            ) );
             # getting integration ID
-            $integrationID = sanitize_text_field( $_POST['integrationID'] );
+            $integrationID = absint( $_POST['integrationID'] );
             # check the Post type status
             if ( get_post( $integrationID )->post_status == 'publish' ) {
                 $custom_post = array(
@@ -824,20 +860,15 @@ class Wpgsi_Admin {
     public function wpgsi_changeRemoteUpdateStatus( $id = '' ) {
         #
         if ( function_exists( 'current_user_can' ) && current_user_can( 'administrator' ) && current_user_can( 'publish_posts' ) && current_user_can( 'publish_pages' ) && current_user_can( 'edit_posts' ) && current_user_can( 'edit_others_posts' ) ) {
-            check_ajax_referer( 'wpgsi_ajax_nonce', 'wpgsi_nonce' );
-            # Checking  SpreadsheetID is set or not
-            if ( !isset( $_POST['integrationID'] ) or !is_numeric( $_POST['integrationID'] ) ) {
-                $this->common->wpgsi_log(
-                    get_class( $this ),
-                    __METHOD__,
-                    "531",
-                    "ERROR : integrationID is not set."
-                );
-                echo "ERROR: integrationID is not set.";
-                exit;
-            }
+            # Capability + nonce + only integration posts
+            $this->common->wpgsi_verify_request( 'wpgsi_ajax_nonce', array(
+                'nonce_field' => 'wpgsi_nonce',
+                'post_type'   => 'wpgsiIntegration',
+                'id'          => ( isset( $_POST['integrationID'] ) ? absint( $_POST['integrationID'] ) : 0 ),
+                'ajax'        => TRUE,
+            ) );
             # getting integration ID
-            $integrationID = sanitize_text_field( $_POST['integrationID'] );
+            $integrationID = absint( $_POST['integrationID'] );
             # Getting Integrations
             $integration = get_post( $integrationID );
             # Check and Balance
@@ -901,7 +932,13 @@ class Wpgsi_Admin {
      */
     public function wpgsi_createSheetColumnTitles() {
         if ( function_exists( 'current_user_can' ) && current_user_can( 'administrator' ) && current_user_can( 'publish_posts' ) && current_user_can( 'publish_pages' ) && current_user_can( 'edit_posts' ) && current_user_can( 'edit_others_posts' ) ) {
-            check_ajax_referer( 'wpgsi_ajax_nonce', 'wpgsi_nonce' );
+            # Capability + nonce + only integration posts
+            $this->common->wpgsi_verify_request( 'wpgsi_ajax_nonce', array(
+                'nonce_field' => 'wpgsi_nonce',
+                'post_type'   => 'wpgsiIntegration',
+                'id'          => ( isset( $_POST['integrationID'] ) ? absint( $_POST['integrationID'] ) : 0 ),
+                'ajax'        => TRUE,
+            ) );
             # Checking  SpreadsheetID is set or not
             if ( !isset( $_POST['integrationID'], $_POST['eventsAndTitles'] ) or !is_numeric( $_POST['integrationID'] ) ) {
                 $this->common->wpgsi_log(
@@ -943,7 +980,10 @@ class Wpgsi_Admin {
                 # holders
                 $FinalArray = array();
                 foreach ( $post_content[1] as $key => $value ) {
-                    $FinalArray[$key] = strip_tags( strtr( $value, $newArray ) );
+                    # {{field|format}} shows the field title too
+                    $FinalArray[$key] = strip_tags( Wpgsi_Rules::replace_placeholders( $value, $newArray, function ( $field ) use($eventsAndTitles) {
+                        return ( isset( $eventsAndTitles[$field] ) ? $eventsAndTitles[$field] : NULL );
+                    } ) );
                 }
                 #
                 $returns = $this->googleSheet->wpgsi_append_row( $post_excerpt->SpreadsheetID, $post_excerpt->WorksheetID, $FinalArray );
@@ -1127,15 +1167,12 @@ class Wpgsi_Admin {
      */
     public function wpgsi_delete_connection( $id = '' ) {
         if ( function_exists( 'current_user_can' ) && current_user_can( 'administrator' ) && current_user_can( 'publish_posts' ) && current_user_can( 'publish_pages' ) && current_user_can( 'edit_posts' ) && current_user_can( 'edit_others_posts' ) ) {
-            if ( !isset( $_REQUEST['_wpnonce'] ) || !wp_verify_nonce( $_REQUEST['_wpnonce'], 'wpgsi_delete_relation_nonce' ) ) {
-                $this->common->wpgsi_log(
-                    get_class( $this ),
-                    __METHOD__,
-                    "403",
-                    "ERROR : Security check failed (nonce)."
-                );
-                wp_die( 'Security check failed' );
-            }
+            # Capability + nonce + only integration posts, never an arbitrary post or page
+            $id = absint( $id );
+            $this->common->wpgsi_verify_request( 'wpgsi_delete_relation_nonce', array(
+                'post_type' => 'wpgsiIntegration',
+                'id'        => $id,
+            ) );
             # insert log
             $this->common->wpgsi_log(
                 get_class( $this ),
@@ -1143,14 +1180,17 @@ class Wpgsi_Admin {
                 "200",
                 "SUCCESS: Integration Deleted Successfully. ID " . $id
             );
-            # Redirect
-            ( wp_delete_post( $id ) ? wp_redirect( admin_url( '/admin.php?page=wpgsi&rms=success' ) ) : wp_redirect( admin_url( '/admin.php?page=wpgsi&rms=fail' ) ) );
+            # Delete
+            $deleted = wp_delete_post( $id );
             # Reset And Caching the integrations
             $integrations = $this->common->wpgsi_getIntegrations();
             if ( $integrations[0] ) {
                 # setting or updating the transient;
                 set_transient( 'wpgsi_integrations', $integrations[1] );
             }
+            # Redirect
+            ( $deleted ? wp_redirect( admin_url( '/admin.php?page=wpgsi&rms=success' ) ) : wp_redirect( admin_url( '/admin.php?page=wpgsi&rms=fail' ) ) );
+            exit;
         } else {
             $this->common->wpgsi_log(
                 get_class( $this ),
@@ -1208,6 +1248,7 @@ class Wpgsi_Admin {
                 "ERROR: IntegrationTitle is Empty."
             );
             wp_redirect( admin_url( '/admin.php?page=wpgsi&action=new&rms=fail_empty_IntegrationTitle' ) );
+            exit;
         }
         if ( !isset( $_POST['DataSource'] ) or empty( $_POST['DataSource'] ) ) {
             $errorStatus = FALSE;
@@ -1218,6 +1259,7 @@ class Wpgsi_Admin {
                 "ERROR: DataSource name is Empty."
             );
             wp_redirect( admin_url( '/admin.php?page=wpgsi&action=new&rms=fail_empty_DataSource' ) );
+            exit;
         }
         if ( !isset( $_POST['DataSourceID'] ) or empty( $_POST['DataSourceID'] ) ) {
             $errorStatus = FALSE;
@@ -1228,6 +1270,7 @@ class Wpgsi_Admin {
                 "ERROR: DataSourceID is Empty."
             );
             wp_redirect( admin_url( '/admin.php?page=wpgsi&action=new&rms=fail_empty_DataSourceID' ) );
+            exit;
         }
         if ( empty( $_POST['Worksheet'] ) or is_null( $_POST['WorksheetID'] ) ) {
             $errorStatus = FALSE;
@@ -1238,6 +1281,7 @@ class Wpgsi_Admin {
                 "ERROR: Worksheet or WorksheetID is Empty."
             );
             wp_redirect( admin_url( '/admin.php?page=wpgsi&action=new&rms=fail_empty_Worksheet_worksheetID' ) );
+            exit;
         }
         if ( empty( $_POST['Spreadsheet'] ) or empty( $_POST['Spreadsheet'] ) ) {
             $errorStatus = FALSE;
@@ -1248,6 +1292,7 @@ class Wpgsi_Admin {
                 "ERROR: Spreadsheet is Empty."
             );
             wp_redirect( admin_url( '/admin.php?page=wpgsi&action=new&rms=fail_empty_Spreadsheet' ) );
+            exit;
         }
         if ( !isset( $_POST['SpreadsheetID'] ) or empty( $_POST['SpreadsheetID'] ) ) {
             $errorStatus = FALSE;
@@ -1258,6 +1303,7 @@ class Wpgsi_Admin {
                 "ERROR: SpreadsheetID is Empty."
             );
             wp_redirect( admin_url( '/admin.php?page=wpgsi&action=new&rms=fail_empty_SpreadsheetID' ) );
+            exit;
         }
         if ( $_POST['status'] == "edit_Integration" and empty( $_POST['ID'] ) ) {
             $errorStatus = FALSE;
@@ -1268,6 +1314,7 @@ class Wpgsi_Admin {
                 "ERROR: edit_Integration ID is Empty."
             );
             wp_redirect( admin_url( '/admin.php?page=wpgsi&action=new&rms=empty_edit_id' ) );
+            exit;
         }
         if ( empty( $_POST['Relation'] ) or empty( $_POST['Relation'] ) ) {
             $errorStatus = FALSE;
@@ -1278,6 +1325,7 @@ class Wpgsi_Admin {
                 "ERROR: Relations is Empty."
             );
             wp_redirect( admin_url( '/admin.php?page=wpgsi&action=new&rms=fail_empty_Relation' ) );
+            exit;
         }
         # Empty integration Platform holder
         $IntegrationPlatform = "";
@@ -1361,6 +1409,13 @@ class Wpgsi_Admin {
         if ( $this->database_tables_and_columns()[0] and isset( $this->database_tables_and_columns()[1][$_POST['DataSourceID']] ) ) {
             $IntegrationPlatform = "database";
         }
+        # For the extra sources (Elementor, Jetpack, Everest Forms, MemberPress, LearnDash, EDD, WooCommerce Subscriptions)
+        if ( empty( $IntegrationPlatform ) and is_object( $this->sources ) ) {
+            $extraSources = $this->sources->wpgsi_sources();
+            if ( isset( $extraSources[3][$_POST['DataSourceID']] ) ) {
+                $IntegrationPlatform = $extraSources[3][$_POST['DataSourceID']];
+            }
+        }
         # check the integration platform
         if ( empty( $IntegrationPlatform ) ) {
             $errorStatus = FALSE;
@@ -1371,6 +1426,7 @@ class Wpgsi_Admin {
                 "ERROR: There is no Integration Platform. DataSourceID is : " . sanitize_text_field( $_POST['DataSourceID'] )
             );
             wp_redirect( admin_url( '/admin.php?page=wpgsi&action=new&rms=fail_empty_IntegrationPlatform' ) );
+            exit;
         }
         # sanitize_text_field
         $ColumnTitle = array_map( 'sanitize_text_field', $_POST['ColumnTitle'] );
@@ -1467,6 +1523,7 @@ class Wpgsi_Admin {
             # Redirecting
             wp_redirect( admin_url( '/admin.php?page=wpgsi&rms=success' ) );
             // Redirect User With SUCCESS Note is not With ERROR Note
+            exit;
         } else {
             # Inserting on log
             $this->common->wpgsi_log(
@@ -1478,6 +1535,7 @@ class Wpgsi_Admin {
             # redirecting
             wp_redirect( admin_url( '/admin.php?page=wpgsi&rms=fail_insert' ) );
             // Redirect User With SUCCESS Note is not With ERROR Note
+            exit;
         }
     }
 
@@ -1638,17 +1696,8 @@ class Wpgsi_Admin {
         $data_array,
         $id
     ) {
-        # Don't do anything if there is No internet , As you know it is a Integration Plugin.
-        # This Code Should Be Change | Change Code in WooTrello
-        if ( !@fsockopen( 'www.google.com', 80 ) ) {
-            $this->common->wpgsi_log(
-                get_class( $this ),
-                __METHOD__,
-                "533",
-                "ERROR: No internet connection."
-            );
-            return array(FALSE, "ERROR: No internet connection.");
-        }
+        # No more fsockopen() connection test on every event (since 3.9.0): rows go to the queue,
+        # and a failed send (no internet, Google down) is retried later.
         # getting all integration.
         $integrations = get_posts( array(
             'post_type'      => 'wpgsiIntegration',
@@ -1657,75 +1706,763 @@ class Wpgsi_Admin {
         ) );
         # Looping the integrations
         foreach ( $integrations as $integration ) {
+            # Backfill sends only to the integration being backfilled
+            if ( $this->backfillIntegrationID and $integration->ID != $this->backfillIntegrationID ) {
+                continue;
+            }
             #
             $post_content = json_decode( $integration->post_content, TRUE );
             $post_excerpt = json_decode( $integration->post_excerpt, TRUE );
-            #
-            $DataSource = $post_excerpt["DataSource"];
-            $DataSourceID = $post_excerpt["DataSourceID"];
-            $Worksheet = $post_excerpt["Worksheet"];
-            $WorksheetID = $post_excerpt["WorksheetID"];
-            $Spreadsheet = $post_excerpt["Spreadsheet"];
-            $SpreadsheetID = $post_excerpt["SpreadsheetID"];
-            $ColumnsTitle = $post_content[0];
-            $relation = $post_content[1];
-            # Pre-process
-            $ArrayKeyAndValue = array();
-            foreach ( $data_array as $relationKey => $relationValue ) {
-                $ArrayKeyAndValue["{{" . $relationKey . "}}"] = $relationValue;
+            if ( !is_array( $post_content ) or !is_array( $post_excerpt ) or !isset( $post_content[1], $post_excerpt["DataSourceID"] ) ) {
+                continue;
             }
-            # Check the value change depends on type
-            $dataWithRelationKey = array();
-            foreach ( $relation as $key => $value ) {
-                if ( is_array( $value ) ) {
-                    $dataWithRelationKey[$key] = implode( ", ", $value );
-                } else {
-                    $dataWithRelationKey[$key] = strtr( $value, $ArrayKeyAndValue );
-                }
+            # Only integrations of this event (backfill already picked its integration)
+            if ( !$this->backfillIntegrationID and $Evt_DataSourceID != $post_excerpt["DataSourceID"] ) {
+                continue;
             }
-            # Sending Request;
-            if ( $Evt_DataSourceID == $DataSourceID ) {
-                # getting last data's MD5 hash
-                $wpgsi_lastFired_md5 = get_post_meta( $integration->ID, 'wpgsi_lastFired_md5', TRUE );
-                # dualSubmission Prevention
-                # lastFired is set and value is Not grater then 301 seconds
-                if ( $wpgsi_lastFired_md5 and $wpgsi_lastFired_md5 == md5( json_encode( $dataWithRelationKey ) . date( 'i' ) ) ) {
-                    $this->common->wpgsi_log(
-                        get_class( $this ),
-                        __METHOD__,
-                        "535",
-                        "ERROR: Dual submission Prevented of Integration : <b> " . $integration->ID . " </b> " . json_encode( $dataWithRelationKey )
-                    );
-                } else {
-                    # Send the request
-                    $ret = $this->googleSheet->wpgsi_append_row( $SpreadsheetID, $WorksheetID, $dataWithRelationKey );
-                    # Check ERROR or SUCCESS
-                    if ( $ret[0] ) {
-                        $this->common->wpgsi_log(
-                            get_class( $this ),
-                            __METHOD__,
-                            "200",
-                            "SUCCESS: okay, on the event . " . json_encode( $ret )
-                        );
-                        # below code will save last data's MD5 hash to the post meta so that dual submission with in 30 second hav not prevent Heigh traffic
-                        # data + php current minutes
-                        update_post_meta( $integration->ID, 'wpgsi_lastFired_md5', md5( json_encode( $dataWithRelationKey ) . date( 'i' ) ) );
-                    } else {
-                        $this->common->wpgsi_log(
-                            get_class( $this ),
-                            __METHOD__,
-                            "536",
-                            "ERROR: on sending data . " . json_encode( array(
-                                "SpreadsheetID"       => $SpreadsheetID,
-                                "WorksheetID"         => $WorksheetID,
-                                "dataWithRelationKey" => $dataWithRelationKey,
-                                "Google_response"     => $ret,
-                            ) )
-                        );
-                    }
+            # Integration options: conditions, formats, routing, update existing row (Professional)
+            $options = $this->wpgsi_integration_options( $integration->ID );
+            # Conditions
+            if ( !Wpgsi_Rules::check_conditions( $data_array, $options ) ) {
+                $this->common->wpgsi_log(
+                    get_class( $this ),
+                    __METHOD__,
+                    "537",
+                    "SKIPPED: conditions not met for Integration " . $integration->ID . ".",
+                    array(
+                        "integration_id" => $integration->ID,
+                    )
+                );
+                continue;
+            }
+            # Build the row from the column relations
+            $dataWithRelationKey = Wpgsi_Rules::build_row(
+                $post_content[1],
+                $data_array,
+                $options['formats'],
+                $this->wpgsi_field_formats_enabled()
+            );
+            # dualSubmission Prevention
+            # Atomically claim this exact row for this integration BEFORE sending. Only one request can win the claim,
+            # even when two requests arrive at the same moment, so the same row is never sent twice inside the window.
+            $duplicateWindow = (int) apply_filters( 'wpgsi_duplicate_window', 60, $integration->ID );
+            if ( !$this->wpgsi_claim_send( $integration->ID, $dataWithRelationKey, $duplicateWindow ) ) {
+                $this->common->wpgsi_log(
+                    get_class( $this ),
+                    __METHOD__,
+                    "535",
+                    "ERROR: Dual submission Prevented of Integration : <b> " . $integration->ID . " </b> " . json_encode( $dataWithRelationKey ),
+                    array(
+                        "integration_id" => $integration->ID,
+                    )
+                );
+                continue;
+            }
+            # Queue the row; it is sent right after this request finishes, and retried if Google fails.
+            # The claim is kept even on failure: a timeout can still mean Google appended the row, so releasing it could cause a duplicate.
+            if ( Wpgsi_Store::enqueue(
+                $integration->ID,
+                $dataWithRelationKey,
+                $data_array,
+                $id
+            ) ) {
+                $this->queueDirty = TRUE;
+            } else {
+                # Queue table not available: send now, like before 3.9.0
+                $ret = $this->wpgsi_deliver_row(
+                    $integration->ID,
+                    $post_excerpt,
+                    $post_content[0],
+                    $dataWithRelationKey,
+                    $data_array,
+                    $options
+                );
+                $this->wpgsi_record_result( $integration->ID, $ret, $dataWithRelationKey );
+                if ( $ret[0] ) {
+                    $this->wpgsi_mark_synced( $integration->ID, $id );
                 }
             }
         }
+    }
+
+    /**
+     * shutdown: send what this request queued. On PHP-FPM the visitor's page is finished first,
+     * so they don't wait for Google.
+     * @since      3.9.0
+     */
+    public function wpgsi_queue_shutdown() {
+        if ( !$this->queueDirty ) {
+            return;
+        }
+        $this->queueDirty = FALSE;
+        if ( function_exists( 'fastcgi_finish_request' ) ) {
+            fastcgi_finish_request();
+        }
+        $this->wpgsi_queue_run( 10 );
+    }
+
+    /**
+     * WP-Cron (every minute): send queued rows that are due, including retries.
+     * @since      3.9.0
+     */
+    public function wpgsi_queue_cron() {
+        Wpgsi_Store::maybe_install();
+        if ( Wpgsi_Store::has_due() ) {
+            $this->wpgsi_queue_run( 25 );
+        }
+        if ( mt_rand( 1, 30 ) === 1 ) {
+            Wpgsi_Store::cleanup_queue();
+        }
+    }
+
+    /**
+     * Every-minute schedule for the queue cron.
+     * @since      3.9.0
+     */
+    public function wpgsi_queue_cron_schedule( $schedules ) {
+        $schedules['wpgsi_every_minute'] = array(
+            'interval' => 60,
+            'display'  => __( 'Every minute (Spreadsheet Integration queue)', 'wpgsi' ),
+        );
+        return $schedules;
+    }
+
+    /**
+     * Makes sure the queue cron is scheduled.
+     * @since      3.9.0
+     */
+    public function wpgsi_queue_schedule() {
+        if ( function_exists( 'wp_next_scheduled' ) and !wp_next_scheduled( 'wpgsi_queue_cron' ) ) {
+            wp_schedule_event( time() + 60, 'wpgsi_every_minute', 'wpgsi_queue_cron' );
+        }
+    }
+
+    /**
+     * Sends due queued rows. Each item is claimed first, so two workers never send the same row.
+     * @since      3.9.0
+     * @param      int    $limit    Max rows in this run.
+     * @return     int    Rows processed.
+     */
+    public function wpgsi_queue_run( $limit = 10 ) {
+        $items = Wpgsi_Store::claim_due( $limit );
+        foreach ( $items as $item ) {
+            $integration = $this->wpgsi_integration_post( $item->integration_id );
+            $content = ( $integration ? json_decode( $integration->post_content, TRUE ) : NULL );
+            $excerpt = ( $integration ? json_decode( $integration->post_excerpt, TRUE ) : NULL );
+            $row = json_decode( $item->row_data, TRUE );
+            $data = json_decode( (string) $item->event_data, TRUE );
+            if ( !$integration or !is_array( $content ) or !is_array( $excerpt ) or !is_array( $row ) ) {
+                # Integration deleted or damaged: nothing to retry
+                $item->attempts = 99;
+                Wpgsi_Store::finish( $item, FALSE, 'Integration deleted or damaged.' );
+                continue;
+            }
+            $options = $this->wpgsi_integration_options( $integration->ID );
+            $ret = $this->wpgsi_deliver_row(
+                $integration->ID,
+                $excerpt,
+                ( isset( $content[0] ) ? $content[0] : array() ),
+                $row,
+                ( is_array( $data ) ? $data : array() ),
+                $options
+            );
+            $status = Wpgsi_Store::finish( $item, $ret[0], ( $ret[0] ? '' : $ret[1] ) );
+            if ( $ret[0] or $status === 'failed' ) {
+                # Success, or the last try failed (logged with the row so it can be retried from the log)
+                $this->wpgsi_record_result( $integration->ID, $ret, $row );
+            } else {
+                $this->common->wpgsi_log(
+                    get_class( $this ),
+                    __METHOD__,
+                    "538",
+                    "ERROR: sending for Integration " . $integration->ID . " failed, will retry (try " . ((int) $item->attempts + 1) . "). " . $ret[1],
+                    array(
+                        "integration_id" => $integration->ID,
+                    )
+                );
+                update_post_meta( $integration->ID, 'wpgsi_last_result', array(
+                    'ok'      => 0,
+                    'time'    => current_time( 'mysql' ),
+                    'message' => $ret[1] . ' ' . __( '(will retry)', 'wpgsi' ),
+                    'code'    => ( isset( $ret[2] ) ? (int) $ret[2] : 0 ),
+                ) );
+            }
+            if ( $ret[0] ) {
+                $this->wpgsi_mark_synced( $integration->ID, $item->object_id );
+            }
+        }
+        return count( $items );
+    }
+
+    /**
+     * Two-way sync bookkeeping (Professional): remembers when a WordPress item was last synced with the sheet.
+     * Used by the conflict check when the sheet updates WordPress.
+     * @since      3.9.0
+     */
+    public function wpgsi_mark_synced( $integrationID, $objectID ) {
+        $objectID = absint( $objectID );
+        if ( !$objectID ) {
+            return;
+        }
+    }
+
+    /**
+     * Atomically claims the right to send one row to one integration (duplicate-send prevention).
+     * See Wpgsi_Rules::claim_send().
+     * @since      3.8.5
+     * @return     bool     TRUE if this request may send the row, FALSE if it is a duplicate.
+     */
+    private function wpgsi_claim_send( $integrationID, $row, $window = 60 ) {
+        global $wpdb;
+        return Wpgsi_Rules::claim_send(
+            $wpdb,
+            $integrationID,
+            $row,
+            $window,
+            time()
+        );
+    }
+
+    /**
+     * {{field|format}} formats inside a cell are Professional. The free version sends the plain field value.
+     * @since      3.9.0
+     * @return     bool
+     */
+    public function wpgsi_field_formats_enabled() {
+        $enabled = FALSE;
+        return $enabled;
+    }
+
+    /**
+     * Options of one integration (Professional), defaults otherwise.
+     * @since      3.9.0
+     * @param      int      $integrationID
+     * @return     array
+     */
+    public function wpgsi_integration_options( $integrationID ) {
+        $options = Wpgsi_Rules::default_options();
+        return $options;
+    }
+
+    /**
+     * Sends one built row to Google Sheets: picks the worksheet (routing), then updates the matching row or appends.
+     * @since      3.9.0
+     * @param      int      $integrationID
+     * @param      array    $excerpt         Integration settings (SpreadsheetID, WorksheetID, Worksheet ...).
+     * @param      array    $columnTitles    Column letter => title, used as header for new tabs.
+     * @param      array    $row             Column letter => value.
+     * @param      array    $data            Event data (for routing by field).
+     * @param      array    $options         Integration options.
+     * @return     array    array(bool, message, http code, worksheet name)
+     */
+    public function wpgsi_deliver_row(
+        $integrationID,
+        $excerpt,
+        $columnTitles,
+        $row,
+        $data,
+        $options
+    ) {
+        $spreadsheetID = ( isset( $excerpt["SpreadsheetID"] ) ? $excerpt["SpreadsheetID"] : '' );
+        $worksheetID = ( isset( $excerpt["WorksheetID"] ) ? $excerpt["WorksheetID"] : '' );
+        # Current worksheet name (the tab may have been renamed since the integration was saved)
+        $worksheets = $this->googleSheet->wpgsi_worksheets( $spreadsheetID );
+        if ( $worksheets[0] and !isset( $worksheets[1][$worksheetID] ) ) {
+            # The cached list may be old: ask Google once more
+            $worksheets = $this->googleSheet->wpgsi_worksheets( $spreadsheetID, TRUE );
+        }
+        if ( $worksheets[0] and isset( $worksheets[1][$worksheetID] ) ) {
+            $baseName = $worksheets[1][$worksheetID];
+        } elseif ( !$worksheets[0] ) {
+            $code = 0;
+            $decoded = json_decode( $worksheets[1], TRUE );
+            if ( isset( $decoded['response']['code'] ) ) {
+                $code = (int) $decoded['response']['code'];
+            }
+            return array(
+                FALSE,
+                "ERROR: " . $this->googleSheet->wpgsi_error_text( $code, NULL ),
+                $code,
+                ''
+            );
+        } else {
+            return array(
+                FALSE,
+                "ERROR: the selected worksheet no longer exists in this spreadsheet. Edit the integration and select it again.",
+                404,
+                ''
+            );
+        }
+        # Routing: monthly tab or tab named by a field value
+        $target = Wpgsi_Rules::worksheet_name(
+            $baseName,
+            $options,
+            $data,
+            current_time( 'timestamp' )
+        );
+        if ( $target !== $baseName ) {
+            $ensured = $this->googleSheet->wpgsi_ensure_worksheet( $spreadsheetID, $target, ( is_array( $columnTitles ) ? array_values( $columnTitles ) : array() ) );
+            if ( !$ensured[0] ) {
+                return array(
+                    FALSE,
+                    $ensured[1],
+                    ( isset( $ensured[2] ) ? $ensured[2] : 0 ),
+                    $target
+                );
+            }
+        }
+        # Update existing row: match on the key column, update it when found
+        if ( !empty( $options['upsertKey'] ) and isset( $row[$options['upsertKey']] ) and trim( $row[$options['upsertKey']] ) !== '' ) {
+            $found = $this->googleSheet->wpgsi_find_row(
+                $spreadsheetID,
+                $target,
+                $options['upsertKey'],
+                $row[$options['upsertKey']]
+            );
+            if ( !$found[0] ) {
+                # Lookup failed: don't append, it could create a duplicate of an existing row
+                return array(
+                    FALSE,
+                    $found[1],
+                    ( isset( $found[2] ) ? $found[2] : 0 ),
+                    $target
+                );
+            }
+            if ( $found[1] > 0 ) {
+                $updated = $this->googleSheet->wpgsi_update_row(
+                    $spreadsheetID,
+                    $target,
+                    $found[1],
+                    $row
+                );
+                $updated[3] = $target;
+                return $updated;
+            }
+        }
+        # Append a new row
+        $appended = $this->googleSheet->wpgsi_append_values( $spreadsheetID, $target, $row );
+        $appended[3] = $target;
+        return $appended;
+    }
+
+    /**
+     * Logs a send result and keeps the last result on the integration (shown in the health check).
+     * Failed rows are logged with the row, so they can be retried from the log page.
+     * @since      3.9.0
+     */
+    public function wpgsi_record_result( $integrationID, $ret, $row ) {
+        if ( $ret[0] ) {
+            $this->common->wpgsi_log(
+                get_class( $this ),
+                __METHOD__,
+                "200",
+                "SUCCESS: Integration " . $integrationID . " sent to '" . (( isset( $ret[3] ) ? $ret[3] : '' )) . "'. " . json_encode( $row ),
+                array(
+                    "integration_id" => $integrationID,
+                )
+            );
+        } else {
+            $this->common->wpgsi_log(
+                get_class( $this ),
+                __METHOD__,
+                "536",
+                "ERROR: on sending data for Integration " . $integrationID . ". " . $ret[1],
+                array(
+                    "integration_id" => $integrationID,
+                    "row"            => $row,
+                )
+            );
+        }
+        update_post_meta( $integrationID, 'wpgsi_last_result', array(
+            'ok'      => ( $ret[0] ? 1 : 0 ),
+            'time'    => current_time( 'mysql' ),
+            'message' => ( $ret[0] ? '' : (string) $ret[1] ),
+            'code'    => ( isset( $ret[2] ) ? (int) $ret[2] : 0 ),
+        ) );
+    }
+
+    /**
+     * The integration post when it exists and is a wpgsiIntegration, else FALSE.
+     * @since      3.9.0
+     */
+    private function wpgsi_integration_post( $id ) {
+        $post = get_post( absint( $id ) );
+        # WordPress stores post types in lowercase (wpgsiintegration)
+        return ( ($post and Wpgsi_Rules::post_type_is( $post->post_type, 'wpgsiIntegration' )) ? $post : FALSE );
+    }
+
+    /**
+     * Admin capability check used by the new handlers (same as the rest of the plugin).
+     * @since      3.9.0
+     */
+    private function wpgsi_user_can_manage() {
+        return function_exists( 'current_user_can' ) and current_user_can( 'administrator' ) and current_user_can( 'publish_posts' ) and current_user_can( 'edit_posts' ) and current_user_can( 'edit_others_posts' );
+    }
+
+    /**
+     * AJAX: "Send test row". Sends sample data through the integration (routing, formats, update row),
+     * skipping conditions and duplicate prevention, and reports what Google said.
+     * @since      3.9.0
+     */
+    public function wpgsi_sendTestRow() {
+        $id = ( isset( $_POST['integrationID'] ) ? absint( $_POST['integrationID'] ) : 0 );
+        $this->common->wpgsi_verify_request( 'wpgsi_ajax_nonce', array(
+            'nonce_field' => 'wpgsi_nonce',
+            'post_type'   => 'wpgsiIntegration',
+            'id'          => $id,
+            'ajax'        => TRUE,
+        ) );
+        $integration = $this->wpgsi_integration_post( $id );
+        $content = json_decode( $integration->post_content, TRUE );
+        $excerpt = json_decode( $integration->post_excerpt, TRUE );
+        if ( !is_array( $content ) or !is_array( $excerpt ) or !isset( $content[1] ) ) {
+            wp_send_json( array(FALSE, __( 'This integration is damaged. Open it, check the settings and save it again.', 'wpgsi' )) );
+        }
+        $options = $this->wpgsi_integration_options( $integration->ID );
+        $data = Wpgsi_Rules::sample_data( $content[1] );
+        $row = Wpgsi_Rules::build_row(
+            $content[1],
+            $data,
+            $options['formats'],
+            $this->wpgsi_field_formats_enabled()
+        );
+        $ret = $this->wpgsi_deliver_row(
+            $integration->ID,
+            $excerpt,
+            $content[0],
+            $row,
+            $data,
+            $options
+        );
+        $this->wpgsi_record_result( $integration->ID, $ret, $row );
+        if ( $ret[0] ) {
+            wp_send_json( array(TRUE, sprintf( __( 'Test row sent to "%s". Check your Google Sheet.', 'wpgsi' ), ( isset( $ret[3] ) ? $ret[3] : '' ) )) );
+        }
+        $message = $ret[1];
+        if ( isset( $ret[2] ) and in_array( (int) $ret[2], array(403, 404), TRUE ) ) {
+            $email = $this->googleSheet->wpgsi_service_account_email();
+            if ( $email ) {
+                $message .= "\n\n" . sprintf( __( 'Share the spreadsheet (as Editor) with: %s', 'wpgsi' ), $email );
+            }
+        }
+        wp_send_json( array(FALSE, $message) );
+    }
+
+    /**
+     * admin-post: duplicate an integration (title + " (copy)", disabled until you enable it).
+     * @since      3.9.0
+     */
+    public function wpgsi_duplicate_integration() {
+        $id = ( isset( $_GET['id'] ) ? absint( $_GET['id'] ) : 0 );
+        $this->common->wpgsi_verify_request( 'wpgsi_duplicate_' . $id, array(
+            'post_type' => 'wpgsiIntegration',
+            'id'        => $id,
+        ) );
+        $integration = $this->wpgsi_integration_post( $id );
+        $newID = wp_insert_post( wp_slash( array(
+            'post_title'   => $integration->post_title . ' ' . __( '(copy)', 'wpgsi' ),
+            'post_content' => $integration->post_content,
+            'post_excerpt' => $integration->post_excerpt,
+            'post_status'  => 'pending',
+            'post_type'    => 'wpgsiIntegration',
+        ) ) );
+        if ( !$newID or is_wp_error( $newID ) ) {
+            wp_redirect( admin_url( 'admin.php?page=wpgsi&rms=fail_insert' ) );
+            exit;
+        }
+        # Copy the integration meta, but not the last result
+        foreach ( array(
+            'IntegrationPlatform',
+            'ColumnTitle',
+            'Relation',
+            'DataSource',
+            'DataSourceID',
+            'Worksheet',
+            'WorksheetID',
+            'Spreadsheet',
+            'SpreadsheetID',
+            'wpgsi_options'
+        ) as $key ) {
+            $value = get_post_meta( $integration->ID, $key, TRUE );
+            if ( $value !== '' ) {
+                update_post_meta( $newID, $key, wp_slash( $value ) );
+            }
+        }
+        # Refresh the integrations cache
+        $integrations = $this->common->wpgsi_getIntegrations();
+        if ( $integrations[0] ) {
+            set_transient( 'wpgsi_integrations', $integrations[1] );
+        }
+        $this->common->wpgsi_log(
+            get_class( $this ),
+            __METHOD__,
+            "200",
+            "SUCCESS: Integration " . $integration->ID . " duplicated as " . $newID . ".",
+            array(
+                "integration_id" => $newID,
+            )
+        );
+        wp_redirect( admin_url( 'admin.php?page=wpgsi&action=edit&id=' . $newID ) );
+        exit;
+    }
+
+    /**
+     * admin-post: retry a failed row from the log page. Skips conditions and duplicate prevention.
+     * @since      3.9.0
+     */
+    public function wpgsi_retry_log() {
+        $logID = ( isset( $_GET['log'] ) ? absint( $_GET['log'] ) : 0 );
+        $this->common->wpgsi_verify_request( 'wpgsi_retry_' . $logID );
+        $log = Wpgsi_Store::get_log( $logID );
+        $context = ( $log ? $log->context : NULL );
+        $back = admin_url( 'admin.php?page=wpgsi-settings&action=log' );
+        if ( !is_array( $context ) or empty( $context['integration_id'] ) or !isset( $context['row'] ) or !is_array( $context['row'] ) ) {
+            wp_redirect( add_query_arg( 'retry', 'invalid', $back ) );
+            exit;
+        }
+        $integration = $this->wpgsi_integration_post( $context['integration_id'] );
+        if ( !$integration ) {
+            wp_redirect( add_query_arg( 'retry', 'missing', $back ) );
+            exit;
+        }
+        $content = json_decode( $integration->post_content, TRUE );
+        $excerpt = json_decode( $integration->post_excerpt, TRUE );
+        $options = $this->wpgsi_integration_options( $integration->ID );
+        $ret = $this->wpgsi_deliver_row(
+            $integration->ID,
+            (array) $excerpt,
+            ( isset( $content[0] ) ? $content[0] : array() ),
+            $context['row'],
+            array(),
+            $options
+        );
+        $this->wpgsi_record_result( $integration->ID, $ret, $context['row'] );
+        wp_redirect( add_query_arg( 'retry', ( $ret[0] ? 'success' : 'fail' ), $back ) );
+        exit;
+    }
+
+    /**
+     * Backfill page: send past users, posts, products, orders or comments to the sheet. Professional only.
+     * @since      3.9.0
+     */
+    public function wpgsi_backfill_view( $id = '' ) {
+        $integration = $this->wpgsi_integration_post( $id );
+        if ( !$integration ) {
+            echo "<div class='wrap'><h3>" . esc_html__( 'Integration not found.', 'wpgsi' ) . "</h3></div>";
+            return;
+        }
+        $platform = get_post_meta( $integration->ID, 'IntegrationPlatform', TRUE );
+        $supported = in_array( $platform, array(
+            'wpUser',
+            'wpPost',
+            'customPostType',
+            'wpComment',
+            'wcProduct',
+            'wcOrder'
+        ), TRUE );
+        $nonce = wp_create_nonce( 'wpgsi_backfill_' . $integration->ID );
+        echo "<div class='wrap'>";
+        echo "<h1>";
+        echo "<span class='dashicons dashicons-backup' style='vertical-align: middle;'></span> " . esc_html__( 'Send past data', 'wpgsi' ) . " : " . esc_html( $integration->post_title ) . " ";
+        echo "<a class='button-secondary' href='" . esc_url( admin_url( 'admin.php?page=wpgsi' ) ) . "'>" . esc_html__( 'Back', 'wpgsi' ) . "</a>";
+        echo "</h1>";
+        if ( !$supported ) {
+            echo "<div class='notice notice-warning inline'><p>" . esc_html__( 'Sending past data works for WordPress users, posts, pages, custom post types, comments and WooCommerce products and orders. Form plugins don\'t keep past entries in a way this plugin can read.', 'wpgsi' ) . "</p></div>";
+        } else {
+            echo "<p>" . esc_html__( 'Sends existing items created in the date range below, through this integration (conditions, formats and update row apply). Items already sent in the last minute are skipped.', 'wpgsi' ) . "</p>";
+            echo "<table class='widefat' style='max-width: 600px;'><tbody>";
+            echo "<tr class='alternate'><td class='row-title'><label for='wpgsiBackfillFrom'>" . esc_html__( 'From', 'wpgsi' ) . "</label></td><td><input type='date' id='wpgsiBackfillFrom' value='" . esc_attr( date( 'Y-m-d', strtotime( '-30 days', current_time( 'timestamp' ) ) ) ) . "'></td></tr>";
+            echo "<tr><td class='row-title'><label for='wpgsiBackfillTo'>" . esc_html__( 'To', 'wpgsi' ) . "</label></td><td><input type='date' id='wpgsiBackfillTo' value='" . esc_attr( current_time( 'Y-m-d' ) ) . "'></td></tr>";
+            echo "</tbody></table>";
+            echo "<p><button type='button' class='button-primary' id='wpgsiBackfillStart'>" . esc_html__( 'Start', 'wpgsi' ) . "</button> <span id='wpgsiBackfillStatus'></span></p>";
+            ?>
+				<script>
+					document.getElementById('wpgsiBackfillStart').addEventListener('click', function(){
+						var button = this, status = document.getElementById('wpgsiBackfillStatus'), sent = 0;
+						if(! confirm('<?php 
+            echo esc_js( __( 'Send all items in this date range to Google Sheets?', 'wpgsi' ) );
+            ?>')){ return; }
+						button.disabled = true;
+						function step(offset){
+							var data = {
+								action: 'wpgsi_backfill',
+								integrationID: <?php 
+            echo (int) $integration->ID;
+            ?>,
+								from: document.getElementById('wpgsiBackfillFrom').value,
+								to: document.getElementById('wpgsiBackfillTo').value,
+								offset: offset,
+								wpgsi_nonce: '<?php 
+            echo esc_js( $nonce );
+            ?>'
+							};
+							fetch('<?php 
+            echo esc_url( admin_url( 'admin-ajax.php' ) );
+            ?>', {
+								method: 'post',
+								headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+								body: new URLSearchParams(data).toString()
+							}).then(function(r){ return r.json(); }).then(function(r){
+								if(! r[0]){ status.innerText = r[1]; button.disabled = false; return; }
+								sent += r[1].sent;
+								status.innerText = '<?php 
+            echo esc_js( __( 'Processed', 'wpgsi' ) );
+            ?> ' + r[1].next + ' / ' + r[1].total;
+								if(r[1].next < r[1].total){ step(r[1].next); } else { status.innerText += ' — <?php 
+            echo esc_js( __( 'done. See the log page for details.', 'wpgsi' ) );
+            ?>'; button.disabled = false; }
+							}).catch(function(){ status.innerText = '<?php 
+            echo esc_js( __( 'Request failed. Try again.', 'wpgsi' ) );
+            ?>'; button.disabled = false; });
+						}
+						status.innerText = '<?php 
+            echo esc_js( __( 'Starting…', 'wpgsi' ) );
+            ?>';
+						step(0);
+					});
+				</script>
+				<?php 
+        }
+        echo "</div>";
+    }
+
+    /**
+     * AJAX: one backfill batch (20 items). Professional only.
+     * @since      3.9.0
+     */
+    public function wpgsi_backfill() {
+        $id = ( isset( $_POST['integrationID'] ) ? absint( $_POST['integrationID'] ) : 0 );
+        $this->common->wpgsi_verify_request( 'wpgsi_backfill_' . $id, array(
+            'nonce_field' => 'wpgsi_nonce',
+            'post_type'   => 'wpgsiIntegration',
+            'id'          => $id,
+            'ajax'        => TRUE,
+        ) );
+        $allowed = FALSE;
+        $integration = $this->wpgsi_integration_post( $id );
+        if ( !$allowed or !$integration or !is_object( $this->wpgsi_events ) ) {
+            wp_send_json( array(FALSE, __( 'Sending past data is not available.', 'wpgsi' )) );
+        }
+        $excerpt = json_decode( $integration->post_excerpt, TRUE );
+        $source = ( isset( $excerpt['DataSourceID'] ) ? $excerpt['DataSourceID'] : '' );
+        $platform = get_post_meta( $integration->ID, 'IntegrationPlatform', TRUE );
+        $from = ( (isset( $_POST['from'] ) and preg_match( '/^\\d{4}-\\d{2}-\\d{2}$/', $_POST['from'] )) ? $_POST['from'] : '1970-01-01' );
+        $to = ( (isset( $_POST['to'] ) and preg_match( '/^\\d{4}-\\d{2}-\\d{2}$/', $_POST['to'] )) ? $_POST['to'] : current_time( 'Y-m-d' ) );
+        $offset = ( isset( $_POST['offset'] ) ? absint( $_POST['offset'] ) : 0 );
+        $batch = 20;
+        $dates = array(array(
+            'after'     => $from . ' 00:00:00',
+            'before'    => $to . ' 23:59:59',
+            'inclusive' => TRUE,
+        ));
+        $ids = array();
+        $total = 0;
+        # Find the items of this batch
+        if ( $platform == 'wpUser' ) {
+            $query = new WP_User_Query(array(
+                'fields'      => 'ID',
+                'number'      => $batch,
+                'offset'      => $offset,
+                'orderby'     => 'registered',
+                'order'       => 'ASC',
+                'date_query'  => $dates,
+                'count_total' => TRUE,
+            ));
+            $ids = $query->get_results();
+            $total = (int) $query->get_total();
+        } elseif ( in_array( $platform, array('wpPost', 'customPostType', 'wcProduct'), TRUE ) ) {
+            $postType = 'post';
+            $status = ( ($source == 'wordpress_deletePost' or strpos( $source, 'cpt_delete_' ) === 0 or $source == 'wc-delete_product') ? 'trash' : 'publish' );
+            if ( $source == 'wordpress_page' ) {
+                $postType = 'page';
+            } elseif ( $platform == 'wcProduct' ) {
+                $postType = 'product';
+            } elseif ( $platform == 'customPostType' ) {
+                $postType = preg_replace( '/^cpt_(new|update|delete)_/', '', $source );
+            }
+            $query = new WP_Query(array(
+                'post_type'      => $postType,
+                'post_status'    => $status,
+                'fields'         => 'ids',
+                'posts_per_page' => $batch,
+                'offset'         => $offset,
+                'orderby'        => 'date',
+                'order'          => 'ASC',
+                'date_query'     => $dates,
+                'no_found_rows'  => FALSE,
+            ));
+            $ids = $query->posts;
+            $total = (int) $query->found_posts;
+        } elseif ( $platform == 'wpComment' ) {
+            $args = array(
+                'date_query' => $dates,
+                'orderby'    => 'comment_date',
+                'order'      => 'ASC',
+            );
+            $total = (int) get_comments( array_merge( $args, array(
+                'count' => TRUE,
+            ) ) );
+            $ids = get_comments( array_merge( $args, array(
+                'fields' => 'ids',
+                'number' => $batch,
+                'offset' => $offset,
+            ) ) );
+        } elseif ( $platform == 'wcOrder' and function_exists( 'wc_get_orders' ) ) {
+            $status = ( $source == 'wc-new_order' ? array_keys( wc_get_order_statuses() ) : array(substr( $source, 3 )) );
+            $args = array(
+                'status'       => $status,
+                'date_created' => $from . '...' . $to,
+                'orderby'      => 'date',
+                'order'        => 'ASC',
+                'return'       => 'ids',
+            );
+            $total = count( wc_get_orders( array_merge( $args, array(
+                'limit' => -1,
+            ) ) ) );
+            $ids = wc_get_orders( array_merge( $args, array(
+                'limit'  => $batch,
+                'offset' => $offset,
+            ) ) );
+        } else {
+            wp_send_json( array(FALSE, __( 'This data source does not support sending past data.', 'wpgsi' )) );
+        }
+        # Send them through the normal event code, to this integration only
+        $this->backfillIntegrationID = $integration->ID;
+        $this->wpgsi_events->wpgsi_force = TRUE;
+        foreach ( $ids as $itemID ) {
+            if ( $platform == 'wpUser' ) {
+                $this->wpgsi_events->wpgsi_wordpress_newUser( $itemID );
+            } elseif ( $platform == 'wpComment' ) {
+                $comment = get_comment( $itemID, ARRAY_A );
+                if ( $comment ) {
+                    $this->wpgsi_events->wpgsi_wordpress_comment( $itemID, $comment['comment_approved'], $comment );
+                }
+            } elseif ( $platform == 'wcProduct' ) {
+                $post = get_post( $itemID );
+                if ( $post ) {
+                    $this->wpgsi_events->wpgsi_woocommerce_product( $post->post_status, 'new', $post );
+                }
+            } elseif ( $platform == 'wcOrder' ) {
+                $order = wc_get_order( $itemID );
+                if ( $order ) {
+                    $this->wpgsi_events->wpgsi_woocommerce_order_status_changed( $itemID, '', $order->get_status() );
+                }
+            } else {
+                $post = get_post( $itemID );
+                if ( $post ) {
+                    $this->wpgsi_events->wpgsi_wordpress_post( $itemID, $post, TRUE );
+                }
+            }
+        }
+        $this->backfillIntegrationID = 0;
+        $this->wpgsi_events->wpgsi_force = FALSE;
+        # An empty batch ends the run, even if the total changed in between
+        $next = ( empty( $ids ) ? $total : min( $total, $offset + count( $ids ) ) );
+        wp_send_json( array(TRUE, array(
+            'sent'  => count( $ids ),
+            'next'  => $next,
+            'total' => $total,
+        )) );
     }
 
     /**
