@@ -432,10 +432,10 @@ class Wpgsi_Events {
         $post_data['site_date'] = ( isset( $this->Date ) ? $this->Date : '' );
         # New Code Starts From Here
         # date of the Post Creation
-        $post_data["post_date_year"] = ( (isset( $post->ID ) and !empty( get_the_date( 'Y', $post->ID ) )) ? date( 'Y', strtotime( "{$post->post_modified}" ) ) : '' );
-        $post_data["post_date_month"] = ( (isset( $post->ID ) and !empty( get_the_date( 'm', $post->ID ) )) ? date( 'm', strtotime( "{$post->post_modified}" ) ) : '' );
-        $post_data["post_date_date"] = ( (isset( $post->ID ) and !empty( get_the_date( 'd', $post->ID ) )) ? date( 'd', strtotime( "{$post->post_modified}" ) ) : '' );
-        $post_data["post_date_time"] = ( (isset( $post->ID ) and !empty( get_the_date( 'H:i', $post->ID ) )) ? date( 'H:i', strtotime( "{$post->post_modified}" ) ) : '' );
+        $post_data["post_date_year"] = ( (isset( $post->ID ) and !empty( get_the_date( 'Y', $post->ID ) )) ? date( 'Y', strtotime( "{$post->post_date}" ) ) : '' );
+        $post_data["post_date_month"] = ( (isset( $post->ID ) and !empty( get_the_date( 'm', $post->ID ) )) ? date( 'm', strtotime( "{$post->post_date}" ) ) : '' );
+        $post_data["post_date_date"] = ( (isset( $post->ID ) and !empty( get_the_date( 'd', $post->ID ) )) ? date( 'd', strtotime( "{$post->post_date}" ) ) : '' );
+        $post_data["post_date_time"] = ( (isset( $post->ID ) and !empty( get_the_date( 'H:i', $post->ID ) )) ? date( 'H:i', strtotime( "{$post->post_date}" ) ) : '' );
         # date of Post Modification
         $post_data["post_modified_year"] = ( (isset( $post->post_modified ) and !empty( $post->post_modified )) ? date( 'Y', strtotime( "{$post->post_modified}" ) ) : '' );
         $post_data["post_modified_month"] = ( (isset( $post->post_modified ) and !empty( $post->post_modified )) ? date( 'm', strtotime( "{$post->post_modified}" ) ) : '' );
@@ -476,18 +476,6 @@ class Wpgsi_Events {
                     $post_data,
                     $post->ID
                 );
-                # event Log for Trash
-                $this->common->wpgsi_log(
-                    get_class( $this ),
-                    __METHOD__,
-                    "200",
-                    "SUCCESS: testing the post from new post. " . json_encode( array(
-                        $post_id,
-                        $post,
-                        $update,
-                        $post_data
-                    ) )
-                );
             }
             # Updated post
             if ( $post->post_status == 'publish' and $post_time_diff > 1 ) {
@@ -499,18 +487,6 @@ class Wpgsi_Events {
                     $post_data,
                     $post->ID
                 );
-                # event Log for Trash
-                $this->common->wpgsi_log(
-                    get_class( $this ),
-                    __METHOD__,
-                    "200",
-                    "SUCCESS: testing the post edited publish. " . json_encode( array(
-                        $post_id,
-                        $post,
-                        $update,
-                        $post_data
-                    ) )
-                );
             }
             # Post Is trash  || If Post is Trashed This Will fired
             if ( $post->post_status == 'trash' ) {
@@ -520,18 +496,6 @@ class Wpgsi_Events {
                     'wordpress_deletePost',
                     $post_data,
                     $post->ID
-                );
-                # event Log for Trash
-                $this->common->wpgsi_log(
-                    get_class( $this ),
-                    __METHOD__,
-                    "200",
-                    "SUCCESS: testing the post from trash. " . json_encode( array(
-                        $post_id,
-                        $post,
-                        $update,
-                        $post_data
-                    ) )
                 );
             }
         }
@@ -544,18 +508,6 @@ class Wpgsi_Events {
                 'wordpress_page',
                 $post_data,
                 $post->ID
-            );
-            # event Log for Trash
-            $this->common->wpgsi_log(
-                get_class( $this ),
-                __METHOD__,
-                "200",
-                "SUCCESS: testing page. " . json_encode( array(
-                    $post_id,
-                    $post,
-                    $update,
-                    $post_data
-                ) )
             );
         }
     }
@@ -770,23 +722,11 @@ class Wpgsi_Events {
         # getting order data
         $order = wc_get_order( $order_id );
         $order_data = array();
-        #  ++++++++++++ This below of Code Is Not Working | change the Code ++++++++++++
-        # New system For Stopping Dabble Submission # If Order Created Date Is Less than 3 mints and Order is from checkout
-        $orderDateTimeStamp = strtotime( $order->get_date_created() );
-        $currentDateTimeStamp = strtotime( current_time( "Y-m-d H:i:s" ) );
-        $timDiffMin = round( ($currentDateTimeStamp - $orderDateTimeStamp) / 60 );
-        # check the arguments || if time difference is less than 5 mints stop
-        if ( $order->get_created_via() == 'checkout' and $timDiffMin < 5 ) {
-            $this->common->wpgsi_log(
-                get_class( $this ),
-                __METHOD__,
-                "400",
-                "ERROR: Dabble Submission Stopped!"
-            );
+        if ( !$order ) {
             return;
         }
-        # ++++++++++++ This above of Code Is Not Working | change the Code  ++++++++++++
-        #
+        # No check on the age of the order: a card payment changes the status seconds after checkout.
+        # Double sends are stopped by wpgsi_claim_send().
         $order_data['orderID'] = ( method_exists( $order, 'get_id' ) && is_int( $order->get_id() ) ? $order->get_id() : "" );
         $order_data['billing_first_name'] = ( method_exists( $order, 'get_billing_first_name' ) && is_string( $order->get_billing_first_name() ) ? $order->get_billing_first_name() : "" );
         $order_data['billing_last_name'] = ( method_exists( $order, 'get_billing_last_name' ) && is_string( $order->get_billing_last_name() ) ? $order->get_billing_last_name() : "" );
@@ -838,8 +778,9 @@ class Wpgsi_Events {
         $order_data = array();
         # getting order information
         $order = wc_get_order( $order_id );
-        # if not admin returns
-        if ( empty( $order_id ) && $order->get_created_via() != 'admin' ) {
+        # Checkout orders have their own event (wpgsi_woocommerce_new_order_checkout). Orders made in the admin,
+        # by the REST API or by other plugins are sent here, no other event covers them.
+        if ( !$order or $this->wpgsi_is_checkout_order( $order ) ) {
             return;
         }
         # check to see is there any integration on this order change Status.
@@ -890,19 +831,76 @@ class Wpgsi_Events {
     }
 
     /**
-     * WooCommerce Checkout PAge Order CallBack Function 
+     * Was this order made on the checkout page (classic checkout or checkout block)?
+     * @since     3.9.0
+     * @param     object     $order     WooCommerce order
+     * @return    bool
+     */
+    private function wpgsi_is_checkout_order( $order ) {
+        return in_array( $order->get_created_via(), array('checkout', 'store-api'), TRUE );
+    }
+
+    /**
+     * A checkout order was placed or paid. The thank-you page sends it, but a customer who pays on another site may
+     * never open that page. So look again in 5 minutes and send the order if the thank-you page did not.
+     * @since     3.9.0
+     * @param     int        $order_id     Order ID
+     * @param     string     $from         Old status
+     * @param     string     $to           New status
+     */
+    public function wpgsi_woocommerce_checkout_order_placed( $order_id, $from, $to ) {
+        # Only the step from "not placed or not paid" to a real order, not later changes like processing to completed
+        if ( !in_array( $from, array('checkout-draft', 'pending', 'failed'), TRUE ) or !in_array( $to, array('on-hold', 'processing', 'completed'), TRUE ) ) {
+            return;
+        }
+        if ( !$this->wpgsi_integrations( 'wc-new_order' )[0] ) {
+            return;
+        }
+        $order = wc_get_order( $order_id );
+        if ( $order and $this->wpgsi_is_checkout_order( $order ) ) {
+            wp_schedule_single_event( time() + 5 * MINUTE_IN_SECONDS, 'wpgsi_checkout_order_check', array((int) $order_id) );
+        }
+    }
+
+    /**
+     * May this checkout order be sent as a new order? Yes once, and once more when a failed payment is paid later.
+     * The mark is order meta "_wpgsi_new_order_sent" (the status that was sent); the lock stops two requests at the same moment.
+     * @since     3.9.0
+     * @param     object     $order     WooCommerce order
+     * @return    bool
+     */
+    private function wpgsi_claim_new_order( $order ) {
+        global $wpdb;
+        $sent = $order->get_meta( '_wpgsi_new_order_sent' );
+        if ( $sent and ($sent !== 'failed' or $order->get_status() === 'failed') ) {
+            return FALSE;
+        }
+        return Wpgsi_Rules::claim_send(
+            $wpdb,
+            0,
+            array('wc-new_order', $order->get_id(), $order->get_status()),
+            60,
+            time()
+        );
+    }
+
+    /**
+     * WooCommerce Checkout PAge Order CallBack Function: thank-you page, and 5 minutes after the order was placed (WP-Cron)
      * @since     1.0.0
      * @param     int     $order_id     Order ID
      */
     public function wpgsi_woocommerce_new_order_checkout( $order_id ) {
         $order_data = array();
         $order = wc_get_order( $order_id );
-        # if not checkout returns
-        if ( empty( $order_id ) && $order->get_created_via() != 'checkout' ) {
+        if ( !$order ) {
             return;
         }
         # check to see is there any integration on this order change Status.
         if ( !$this->wpgsi_integrations( 'wc-new_order' )[0] ) {
+            return;
+        }
+        # Sent before: the thank-you page was reloaded, or it was open before the check
+        if ( !$this->wpgsi_claim_new_order( $order ) ) {
             return;
         }
         #
@@ -939,6 +937,8 @@ class Wpgsi_Events {
                 "ERROR: Order is empty !"
             );
         } else {
+            $order->update_meta_data( '_wpgsi_new_order_sent', $order->get_status() );
+            $order->save_meta_data();
             $r = $this->wpgsi_eventBoss(
                 'Woocommerce',
                 'wc-new_order',
@@ -986,7 +986,7 @@ class Wpgsi_Events {
      */
     public function wpgsi_ninja_forms_after_submission( $form_data ) {
         # if There is a integration on this Form Submission
-        if ( isset( $form_data["form_id"] ) and $this->wpgsi_integrations( 'ninja_' . $form_data["form_id"] ) ) {
+        if ( isset( $form_data["form_id"] ) and $this->wpgsi_integrations( 'ninja_' . $form_data["form_id"] )[0] ) {
             # Empty array holder
             $data = array();
             # Looping the Fields
@@ -1059,7 +1059,7 @@ class Wpgsi_Events {
         $form_settings
     ) {
         # if There is a integration on this Form Submission
-        if ( !empty( $form_id ) and $this->wpgsi_integrations( 'we_' . $form_id ) ) {
+        if ( !empty( $form_id ) and $this->wpgsi_integrations( 'we_' . $form_id )[0] ) {
             # Check if frm_item_metas table exists or not
             if ( $this->wpgsi_dbTableExists( "frm_item_metas" ) ) {
                 # code
@@ -1490,7 +1490,10 @@ class Wpgsi_Events {
                 "product",
                 "product_variation",
                 "shop_order",
-                "shop_order_refund"
+                "shop_order_refund",
+                "wpgsiintegration",
+                # the plugin's own posts are not events
+                "wpgsishow",
             );
             # Looping the Post types
             foreach ( $wp_post_types as $postKey => $PostValue ) {

@@ -1,13 +1,20 @@
-//  JS code for wpgsi: the new / edit integration form (one Vue app for both pages)
+//  JS code for wpgsi: the new / edit integration pages, a sheet editor (one Vue app for both pages).
+//  Placeholders, formats, conditions, example rows and column matching are in wpgsi-form-core.js (tested without a browser).
+
+// PHP sends lists as JSON text; an empty PHP array arrives as [], which is read as {}
+function wpgsiJson(json){
+    var data = null;
+    try {
+        data = JSON.parse(json || '{}');
+    } catch(e) {
+        data = null;
+    }
+    return Object.assign({}, data);
+}
 
 // Integration options (Professional): update existing row, conditions, formats, worksheet routing
 function wpgsiOptionsData(){
-    var options = {};
-    try {
-        options = JSON.parse(frontEnd.Options || '{}') || {};
-    } catch(e) {
-        options = {};
-    }
+    var options = wpgsiJson(frontEnd.Options);
     return {
         upsertKey: options.upsertKey || '',
         match: options.match === 'any' ? 'any' : 'all',
@@ -19,232 +26,631 @@ function wpgsiOptionsData(){
     };
 }
 
-// Options box (step 3) starts open only when something in it is already set
-function wpgsiOptionsOpen(options){
-    return !! (options.upsertKey || options.conditions.length || options.routing || options.conflict !== 'sheet');
-}
+// Searchable list in groups: events and spreadsheets
+var wpgsiPicker = {
+    props: ['groups', 'selected', 'placeholder', 'empty'],
+    data: function(){
+        return { query: '' };
+    },
+    computed: {
+        found: function(){
+            var query = this.query.trim().toLowerCase();
+            return this.groups.map(function(group){
+                var all = query && String(group.label).toLowerCase().indexOf(query) !== -1;
+                return {
+                    label: group.label,
+                    items: group.items.filter(function(item){
+                        return ! query || all || (item.label + ' ' + (item.note || '')).toLowerCase().indexOf(query) !== -1;
+                    })
+                };
+            }).filter(function(group){ return group.items.length; });
+        }
+    },
+    mounted: function(){
+        this.$refs.search.focus({ preventScroll: true });
+    },
+    template: '<div class="wpgsi-picker">' +
+        '<input type="search" ref="search" v-model="query" :placeholder="placeholder" :aria-label="placeholder" @keydown.enter.prevent>' +
+        '<div class="wpgsi-picker-list">' +
+            '<div v-for="group in found" :key="group.label">' +
+                '<strong v-if="group.label">{{ group.label }}</strong>' +
+                '<button type="button" v-for="item in group.items" :key="item.value" :class="{ \'is-selected\': item.value === selected }" @click="$emit(\'pick\', item.value)">{{ item.label }}<small v-if="item.note">{{ item.note }}</small></button>' +
+            '</div>' +
+            '<p v-if="! found.length">{{ empty }}</p>' +
+        '</div>' +
+    '</div>'
+};
 
-function wpgsiFormatLabels(){
-    try {
-        return JSON.parse(frontEnd.FormatLabels || '{}') || {};
-    } catch(e) {
-        return {};
+var wpgsiFormComputed = {
+    // An event is chosen and the columns are loaded: the row can be filled
+    ready(){
+        return !! (this.DataSourceID && this.ActiveColumn && ! this.Loading);
+    },
+    Fields(){
+        return this.DataSourceFields[this.DataSourceID] || {};
+    },
+    EventLabel(){
+        return this.DataSourceTitles[this.DataSourceID] || this.DataSource;
+    },
+    EventGroups(){
+        return WpgsiFormCore.groupEvents(this.DataSourceTitles, this.Text.other, this.Text.database, this.Text.customTypes);
+    },
+    SpreadsheetGroups(){
+        var items = [];
+        for(var id in this.GoogleSpreadsheets){
+            items.push({value: id, label: this.GoogleSpreadsheets[id][0], note: Object.values(this.GoogleSpreadsheets[id][1] || {}).join(', ')});
+        }
+        return [{label: '', items: WpgsiFormCore.markSameNames(items, this.Text.sameName)}];
+    },
+    // Tabs of the chosen spreadsheet. The saved tab stays visible when Google's list could not be loaded.
+    Tabs(){
+        var list = this.GoogleSpreadsheets[this.SpreadsheetID] ? this.GoogleSpreadsheets[this.SpreadsheetID][1] || {} : {};
+        var tabs = Object.keys(list).map(function(id){ return {id: String(id), name: list[id]}; });
+        var current = String(this.WorksheetID);
+        if(this.Worksheet && ! tabs.some(function(tab){ return tab.id === current; })){
+            tabs.push({id: current, name: this.Worksheet});
+        }
+        return tabs;
+    },
+    TargetTab(){
+        if(this.Options.routing === 'monthly'){
+            var now = new Date();
+            return this.Worksheet + '-' + now.getFullYear() + '-' + ('0' + (now.getMonth() + 1)).slice(-2);
+        }
+        if(this.Options.routing === 'field' && this.Options.routingField){
+            return this.Text.namedBy + ' ' + WpgsiFormCore.fieldLabel(this.Fields[this.Options.routingField] || this.Options.routingField);
+        }
+        return this.Worksheet;
+    },
+    Columns(){
+        var columns = [];
+        for(var letter in this.WorksheetColumnsTitle){
+            columns.push({
+                letter: letter,
+                title: WpgsiFormCore.decodeTitle(this.WorksheetColumnsTitle[letter]),
+                parts: WpgsiFormCore.cellParts(this.Relations[letter], this.Fields, this.FormatLabels)
+            });
+        }
+        return columns;
+    },
+    // Before a sheet is chosen the grid shows empty columns A to H
+    GridColumns(){
+        return this.Columns.length ? this.Columns : 'ABCDEFGH'.split('').map(function(letter){ return {letter: letter, title: '', parts: []}; });
+    },
+    GridWidth(){
+        return (100 + this.GridColumns.length * 150) + 'px';
+    },
+    ActiveFields(){
+        var active = this.ActiveColumn;
+        var column = this.Columns.filter(function(item){ return item.letter === active; })[0];
+        return column ? column.parts.filter(function(part){ return part.type === 'field'; }) : [];
+    },
+    Examples(){
+        return WpgsiFormCore.exampleEvents(this.Fields, this.Options);
+    },
+    // Rows 3 and below: made-up examples of what would be sent, then empty rows
+    GridRows(){
+        var rows = [], columns = this.GridColumns.length, total = columns > 60 ? 5 : (columns > 26 ? 14 : 40);
+        for(var i = 0; i < total; i++){
+            rows.push(this.gridRow(i, (this.ready && this.Filled) ? this.Examples[i] : null));
+        }
+        return rows;
+    },
+    // Every field in groups with a heading (also used by the select boxes of the rules)
+    FieldGroups(){
+        return WpgsiFormCore.groupFields(this.Fields, {
+            main: this.Text.groupMain, billing: this.Text.groupBilling, shipping: this.Text.groupShipping,
+            items: this.Text.groupItems, dates: this.Text.groupDates, meta: this.Text.groupMeta
+        });
+    },
+    // The groups that fit the search, with an example value for each field
+    FieldList(){
+        var self = this, query = this.FieldQuery.trim().toLowerCase();
+        return this.FieldGroups.map(function(group){
+            var all = query && group.label.toLowerCase().indexOf(query) !== -1;
+            return {
+                label: group.label,
+                items: group.items.filter(function(field){
+                    return ! query || all || (field.id + ' ' + field.label + ' ' + self.Fields[field.id]).toLowerCase().indexOf(query) !== -1;
+                }).map(function(field){
+                    return {id: field.id, label: field.label, sample: WpgsiFormCore.sampleValue(field.id, self.Fields[field.id], 0)};
+                })
+            };
+        }).filter(function(group){ return group.items.length; });
+    },
+    // Changes in the sheet can come back to the site: only then the "disagree" rule makes sense
+    CanSyncBack(){
+        return WpgsiFormCore.canSyncBack(this.DataSourceID, this.DataSourceTitles[this.DataSourceID]);
+    },
+    FieldsHint(){
+        if(! this.DataSourceID){
+            return this.Text.hintEvent;
+        }
+        return this.ready ? this.Text.hintInsert.replace('%s', this.ActiveColumn + '2') : this.Text.hintSheet;
+    },
+    Filled(){
+        var self = this;
+        return this.Columns.filter(function(column){ return self.relation(column.letter).trim() !== ''; }).length;
+    },
+    RuleCount(){
+        return WpgsiFormCore.activeConditions(this.Options).length + (this.Options.upsertKey ? 1 : 0) + (this.Options.routing ? 1 : 0) + (this.Options.conflict !== 'sheet' ? 1 : 0);
+    },
+    Status(){
+        if(! this.ready){
+            return this.Text.nothingWritten;
+        }
+        if(this.Columns.every(function(column){ return ! column.title.trim(); })){
+            return this.Text.noTitles;
+        }
+        return this.Text.filled.replace('%1$s', this.Filled).replace('%2$s', this.Columns.length) + ' · ' + this.Text.nothingWritten;
+    },
+    Message(){
+        if(this.Notice.text){
+            return this.Notice;
+        }
+        return {text: this.Dirty ? this.Text.notSaved : '', error: false};
     }
-}
+};
 
-// Methods of the integration form: options, "+ Field", event and sheet selection
 var wpgsiFormMethods = {
+    relation(letter){
+        return WpgsiFormCore.relationText(this.Relations[letter]);
+    },
+    setRelation(letter, text){
+        Vue.set(this.Relations, letter, text);
+    },
+    gridRow(index, example){
+        var self = this;
+        return {
+            number: index + 3,
+            skipped: !! example && ! example.sent,
+            note: example ? (example.sent ? this.Text.example : this.Text.skipped) : '',
+            cells: this.GridColumns.map(function(column){
+                return example ? WpgsiFormCore.buildCell(self.Relations[column.letter], example.data, self.Options.formats[column.letter], self.FormatLabels, self.FieldFormats) : '';
+            })
+        };
+    },
+    changed(){
+        this.Dirty  = true;
+        this.Notice = {text: '', error: false};
+    },
+    toggleMenu(menu){
+        this.OpenMenu = this.OpenMenu === menu ? '' : menu;
+    },
+
+    // ----------------------------------------------------------------
+    // Event, spreadsheet and tab. What was filled in is kept in Drafts, so going back to a tab or event restores it.
+    // ----------------------------------------------------------------
+    draftKey(){
+        return [this.DataSourceID, this.SpreadsheetID, this.WorksheetID].join('|');
+    },
+    saveDraft(){
+        this.Drafts['row|' + this.draftKey()]       = {Relations: this.Relations, formats: this.Options.formats, upsertKey: this.Options.upsertKey};
+        this.Drafts['source|' + this.DataSourceID] = {conditions: this.Options.conditions, routingField: this.Options.routingField};
+    },
+    loadDraft(){
+        var row    = this.Drafts['row|' + this.draftKey()] || {};
+        var source = this.Drafts['source|' + this.DataSourceID] || {};
+        this.Relations            = row.Relations || {};
+        this.Options.formats      = row.formats || {};
+        this.Options.upsertKey    = row.upsertKey || '';
+        this.Options.conditions   = source.conditions || [];
+        this.Options.routingField = source.routingField || '';
+        this.Carets               = {};
+    },
+    pickEvent(id){
+        this.OpenMenu = '';
+        if(id === this.DataSourceID){
+            return;
+        }
+        // A different event has different fields, so the row and the conditions start again
+        this.saveDraft();
+        this.DataSourceID = id;
+        this.DataSource   = this.DataSourceTitles[id] || '';
+        this.FieldQuery   = '';
+        this.loadDraft();
+    },
+    pickSpreadsheet(id){
+        this.OpenMenu = '';
+        if(id === this.SpreadsheetID && this.ActiveColumn){
+            return;
+        }
+        var self = this;
+        this.loadTabs(id, function(tabs){ self.openTab(id, Object.keys(tabs)[0]); });
+    },
+    // Asks Google for the newest list, after a spreadsheet was shared. The page stays, so nothing is lost.
+    refreshSpreadsheets(){
+        var self = this;
+        this.Refreshing = true;
+        this.Notice     = {text: this.Text.refreshing, error: false};
+        this.post({ action: 'wpgsi_spreadsheetList', nonce: frontEnd.nonce }).then(function(response){
+            self.Refreshing = false;
+            if(! response[0]){
+                self.Notice = {text: String(response[1]), error: true};
+                return;
+            }
+            self.GoogleSpreadsheets = Object.assign({}, response[1]);
+            self.Notice = {text: self.Text.refreshed.replace('%s', Object.keys(self.GoogleSpreadsheets).length), error: false};
+        }).catch(function(){
+            self.Refreshing = false;
+            self.Notice     = {text: self.Text.requestFailed, error: true};
+        });
+    },
+    // Tabs of a spreadsheet. In a big account they are null in the list and loaded when the spreadsheet is chosen.
+    loadTabs(id, done){
+        var self = this, spreadsheet = this.GoogleSpreadsheets[id];
+        if(spreadsheet[1]){
+            done(spreadsheet[1]);
+            return;
+        }
+        var request = ++this.Request;
+        this.Loading = true;
+        this.Notice  = {text: this.Text.loadingTabs, error: false};
+        this.post({ action: 'wpgsi_worksheetList', SpreadsheetID: id, nonce: frontEnd.nonce }).then(function(response){
+            if(response[0]){
+                Vue.set(spreadsheet, 1, Object.assign({}, response[1]));
+            }
+            if(request !== self.Request){
+                return;
+            }
+            self.Loading = false;
+            self.Notice  = {text: response[0] ? '' : String(response[1]), error: ! response[0]};
+            if(response[0]){
+                done(spreadsheet[1]);
+            }
+        }).catch(function(){
+            if(request === self.Request){
+                self.Loading = false;
+                self.Notice  = {text: self.Text.requestFailed, error: true};
+            }
+        });
+    },
+    pickTab(id){
+        if(id !== String(this.WorksheetID)){
+            this.openTab(this.SpreadsheetID, id);
+        }
+    },
+    openTab(spreadsheetID, worksheetID){
+        if(worksheetID === undefined){
+            this.Notice = {text: this.Text.noTabs, error: true};
+            return;
+        }
+        this.saveDraft();
+        this.SpreadsheetID = spreadsheetID;
+        this.Spreadsheet   = this.GoogleSpreadsheets[spreadsheetID][0];
+        this.WorksheetID   = String(worksheetID);
+        this.Worksheet     = this.GoogleSpreadsheets[spreadsheetID][1][worksheetID];
+        this.WorksheetColumnsTitle = {};
+        this.ActiveColumn  = '';
+        this.loadDraft();
+        this.loadTitles();
+    },
+    reloadTitles(){
+        // The tab may have been renamed in Google since this integration was saved
+        var tabs = this.GoogleSpreadsheets[this.SpreadsheetID] ? this.GoogleSpreadsheets[this.SpreadsheetID][1] || {} : {};
+        if(tabs[this.WorksheetID] && tabs[this.WorksheetID] !== this.Worksheet){
+            this.Worksheet = tabs[this.WorksheetID];
+        }
+        this.loadTitles();
+    },
+    // Reads row 1 of the tab. An answer that arrives after another tab was opened is ignored.
+    loadTitles(){
+        var self = this, request = ++this.Request;
+        this.Loading = true;
+        this.Notice  = {text: '', error: false};
+        this.post({
+            action: 'wpgsi_WorksheetColumnsTitle',
+            Worksheet: this.Worksheet,
+            WorksheetID: this.WorksheetID,
+            SpreadsheetID: this.SpreadsheetID,
+            nonce: frontEnd.nonce
+        }).then(function(response){
+            if(request !== self.Request){
+                return;
+            }
+            self.Loading = false;
+            if(! response[0]){
+                self.Notice = {text: self.Text.titlesFailed, error: true};
+                return;
+            }
+            var titles = Object.assign({}, response[1]);
+            if(JSON.stringify(titles) !== JSON.stringify(self.WorksheetColumnsTitle)){
+                // Cells, formats and the key follow their column when it moved in Google
+                if(Object.keys(self.WorksheetColumnsTitle).length){
+                    var moves = WpgsiFormCore.columnMoves(self.WorksheetColumnsTitle, titles);
+                    self.Relations         = WpgsiFormCore.moveColumns(self.Relations, moves);
+                    self.Options.formats   = WpgsiFormCore.moveColumns(self.Options.formats, moves);
+                    self.Options.upsertKey = moves[self.Options.upsertKey] || '';
+                    self.ActiveColumn      = moves[self.ActiveColumn] || '';
+                    self.Carets            = {};
+                }
+                self.WorksheetColumnsTitle = titles;
+            }
+            if(! (self.ActiveColumn in titles)){
+                self.ActiveColumn = Object.keys(titles)[0] || '';
+            }
+        }).catch(function(){
+            if(request === self.Request){
+                self.Loading = false;
+                self.Notice  = {text: self.Text.requestFailed, error: true};
+            }
+        });
+    },
+    post(data){
+        return fetch(frontEnd.ajaxUrl, {
+            method: 'post',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+            body: new URLSearchParams(data).toString()
+        }).then(function(response){
+            return response.json();
+        });
+    },
+
+    // ----------------------------------------------------------------
+    // Cells
+    // ----------------------------------------------------------------
+    selectCell(letter){
+        this.ActiveColumn = letter;
+        this.Panel = 'fields';
+    },
+    focusCell(letter){
+        var cell = document.getElementById('wpgsiCell_' + letter);
+        if(cell){
+            cell.focus();
+        }
+    },
+    // Step to the column on the left (-1) or right (1)
+    moveCell(step){
+        var letters = Object.keys(this.WorksheetColumnsTitle);
+        var next    = letters[letters.indexOf(this.ActiveColumn) + step];
+        if(next){
+            this.ActiveColumn = next;
+        }
+        this.$nextTick(function(){ this.focusCell(this.ActiveColumn); });
+    },
+    // Keyboard on a cell, like in a sheet: arrows move, Delete clears, typing goes to the value bar
+    cellKey(event, letter){
+        this.ActiveColumn = letter;
+        if(event.key === 'ArrowRight' || event.key === 'ArrowLeft'){
+            event.preventDefault();
+            this.moveCell(event.key === 'ArrowRight' ? 1 : -1);
+        } else if(event.key === 'Delete' || event.key === 'Backspace'){
+            event.preventDefault();
+            this.setRelation(letter, '');
+        } else if(event.key === 'Enter' || event.key === 'F2'){
+            event.preventDefault();
+            this.focusBar(this.relation(letter).length);
+        } else if(event.key.length === 1 && event.key !== ' ' && ! event.ctrlKey && ! event.metaKey && ! event.altKey){
+            event.preventDefault();
+            this.setRelation(letter, this.relation(letter) + event.key);
+            this.focusBar(this.relation(letter).length);
+        }
+    },
+    focusBar(position){
+        this.$nextTick(function(){
+            var bar = document.getElementById('wpgsiBar');
+            if(bar){
+                bar.focus();
+                bar.setSelectionRange(position, position);
+            }
+        });
+    },
+    // Remember where the cursor was in the value bar, so a field is inserted there
+    rememberCaret(event){
+        this.Carets[this.ActiveColumn] = [event.target.selectionStart, event.target.selectionEnd];
+    },
+    insertField(field){
+        var letter = this.ActiveColumn;
+        var text   = this.relation(letter);
+        var caret  = this.Carets[letter] || [text.length, text.length];
+        var result = WpgsiFormCore.insertToken(text, '{{' + field + '}}', Math.min(caret[0], text.length), Math.min(caret[1], text.length));
+        this.setRelation(letter, result.text);
+        this.Carets[letter] = [result.caret, result.caret];
+    },
+    dragField(event, field){
+        this.Dragged = field;
+        event.dataTransfer.effectAllowed = 'copy';
+        event.dataTransfer.setData('text/plain', '{{' + field + '}}');
+    },
+    // A dropped field goes to the end of the cell
+    dropField(event, letter){
+        if(this.Dragged && this.ready){
+            this.ActiveColumn = letter;
+            delete this.Carets[letter];
+            this.insertField(this.Dragged);
+        }
+        this.Dragged = '';
+    },
+    // Format of one field in the cell: {{field}} or {{field|format}}
+    setFieldFormat(part, format){
+        this.changePlaceholder(part, '{{' + part.field + (format ? '|' + format : '') + '}}');
+    },
+    removeField(part){
+        this.changePlaceholder(part, '');
+    },
+    changePlaceholder(part, replacement){
+        this.setRelation(this.ActiveColumn, WpgsiFormCore.replacePlaceholder(this.relation(this.ActiveColumn), part.index, replacement));
+        delete this.Carets[this.ActiveColumn];
+    },
+    matchColumns(){
+        var titles = {};
+        this.Columns.forEach(function(column){ titles[column.letter] = column.title; });
+        var found = WpgsiFormCore.matchColumns(titles, this.Fields, this.Relations);
+        var count = Object.keys(found).length;
+        for(var letter in found){
+            this.setRelation(letter, found[letter]);
+        }
+        // After the watcher of Relations, which clears the notice
+        this.$nextTick(function(){
+            this.Notice = {text: count ? this.Text.matched.replace('%s', count) : this.Text.matchedNone, error: false};
+        });
+    },
+
+    // ----------------------------------------------------------------
+    // Options (Professional)
+    // ----------------------------------------------------------------
+    setFormat(letter, format){
+        if(format){
+            Vue.set(this.Options.formats, letter, format);
+        } else {
+            Vue.delete(this.Options.formats, letter);
+        }
+    },
+    toggleKey(){
+        this.Options.upsertKey = this.Options.upsertKey === this.ActiveColumn ? '' : this.ActiveColumn;
+    },
     addCondition(){
         this.Options.conditions.push({field: '', operator: 'equals', value: ''});
     },
     removeCondition(index){
         this.Options.conditions.splice(index, 1);
     },
-    setFormat(column, format){
-        if(format){
-            Vue.set(this.Options.formats, column, format);
-        } else {
-            Vue.delete(this.Options.formats, column);
-        }
-    },
-    // Remember where the cursor was in a column value, so "+ Field" inserts there
-    rememberCaret(column, event){
-        Vue.set(this.Carets, column, [event.target.selectionStart, event.target.selectionEnd]);
-    },
-    // "+ Field": put {{field}} at the cursor (or at the end), with a space around it when needed
-    insertField(column, event){
-        var field = event.target.value;
-        event.target.value = '';
-        if(! field){
-            return;
-        }
-        var current = this.Relations[column] ? String(this.Relations[column]) : '';
-        var caret   = this.Carets[column] || [current.length, current.length];
-        var start   = Math.min(caret[0], current.length);
-        var end     = Math.min(caret[1], current.length);
-        var before  = current.slice(0, start);
-        var after   = current.slice(end);
-        var token   = '{{' + field + '}}';
-        if(before && ! /\s$/.test(before)){
-            token = ' ' + token;
-        }
-        if(after && ! /^\s/.test(after)){
-            token = token + ' ';
-        }
-        Vue.set(this.Relations, column, before + token + after);
-        var position = (before + token).length;
-        Vue.set(this.Carets, column, [position, position]);
-        this.$nextTick(function(){
-            var input = document.getElementById('Relation_' + column);
-            if(input){
-                input.focus();
-                input.setSelectionRange(position, position);
-            }
-        });
-    },
-    // Format menu on a preview chip: rewrites that one placeholder to {{field}} or {{field|format}}
-    setFieldFormat(column, placeholderIndex, field, format){
-        var relation = String(this.Relations[column] || '');
-        var index    = 0;
-        var updated  = relation.replace(/\{\{([^{}]+)\}\}/g, function(match){
-            return (index++ === placeholderIndex) ? '{{' + field + (format ? '|' + format : '') + '}}' : match;
-        });
-        Vue.set(this.Relations, column, updated);
-    },
-    DataSourceFunc(event){
-        // A different event has different fields, so the column values start again
-        this.Relations = {};
-        if(typeof this.DataSourceTitles[this.DataSourceID] !== 'undefined'){
-            this.DataSource = this.DataSourceTitles[this.DataSourceID];
-        }
-    },
-    SpreadsheetAndWorksheetChange(event){
-        var self = this;
-        this.Relations = {};
-        this.WorksheetColumnsTitle = {};
-        // Columns changed, so column based options start again
-        this.Options.upsertKey = '';
-        this.Options.formats = {};
 
-        if(! this.SpreadsheetWorksheet){
-            this.ok = false;
-            return;
+    // ----------------------------------------------------------------
+    // Save and test
+    // ----------------------------------------------------------------
+    submitForm(event){
+        var problem = '', focus = '';
+        if(! this.DataSourceID){
+            problem = this.Text.needEvent;
+            focus   = 'wpgsiEventButton';
+        } else if(! this.SpreadsheetID || ! this.Worksheet){
+            problem = this.Text.needSpreadsheet;
+            focus   = 'wpgsiSheetButton';
+        } else if(! this.IntegrationTitle.trim()){
+            problem = this.Text.needTitle;
+            focus   = 'wpgsiTitle';
+        } else if(this.Loading || ! this.Columns.length){
+            problem = this.Text.needTitles;
+        } else if(! this.Filled){
+            problem = this.Text.needRow;
+            focus   = 'wpgsiCell_' + this.ActiveColumn;
+        } else if(this.Options.conditions.some(function(condition){ return ! condition.field; })){
+            // Without a field the condition is dropped, and every event would be sent
+            problem    = this.Text.needCondition;
+            this.Panel = 'rules';
+        } else if(this.Options.routing === 'field' && ! this.Options.routingField){
+            problem    = this.Text.needRouting;
+            focus      = 'wpgsiRoutingField';
+            this.Panel = 'rules';
         }
-        var TmpData = atob(this.SpreadsheetWorksheet).split(',');
-        this.Spreadsheet   = this.GoogleSpreadsheets[TmpData[0]][0];
-        this.SpreadsheetID = TmpData[0];
-        this.Worksheet     = this.GoogleSpreadsheets[TmpData[0]][1][TmpData[1]];
-        this.WorksheetID   = TmpData[1];
-
-        if(! (this.Worksheet && this.WorksheetID && this.SpreadsheetID)){
-            console.log("error :  DataSource || RemotePlatform  is Empty !");
-            return;
-        }
-        this.DisplayIcon = true;
-        var requestData = {
-            action: "wpgsi_WorksheetColumnsTitle",
-            Worksheet: this.Worksheet,
-            WorksheetID: this.WorksheetID,
-            SpreadsheetID: this.SpreadsheetID,
-            nonce: frontEnd.nonce
-        };
-        fetch(frontEnd.ajaxUrl, {
-            method: "post",
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: new URLSearchParams(requestData).toString(),
-        }).then(function(response){
-            return response.json();
-        }).then(function(response){
-            self.DisplayIcon = false;
-            if(response[0]){
-                self.WorksheetColumnsTitle = response[1];
-                self.ok = true;
-            }else{
-                self.ok = false;
-                alert("Remove hidden space or character from google worksheet name! or rename it.\n Also, Reload this Page.");
-            }
-        }).catch(function(){
-            self.DisplayIcon = false;
-        });
-    },
-    // Fills the spreadsheet & worksheet select from the Google list
-    wpgsiDisplaySheets(){
-        for(var TmpSpreadsheet in this.GoogleSpreadsheets){
-            for(var TmpWorksheet in this.GoogleSpreadsheets[TmpSpreadsheet][1]){
-                Vue.set(this.DisplaySheets, btoa([TmpSpreadsheet, TmpWorksheet]), this.GoogleSpreadsheets[TmpSpreadsheet][0] + " ⯈ " + this.GoogleSpreadsheets[TmpSpreadsheet][1][TmpWorksheet]);
-            }
-        }
-    }
-};
-
-// Reads one placeholder the way Wpgsi_Rules::parse_placeholder() does: "displayName|upper" => {field, formats}
-function wpgsiParsePlaceholder(inner, fields, formatLabels){
-    if(Object.prototype.hasOwnProperty.call(fields, inner)){
-        return {field: inner, formats: []};
-    }
-    var parts = inner.split('|').map(function(part){ return part.trim(); });
-    var field = parts.shift();
-    if(! field || ! parts.length){
-        return null;
-    }
-    for(var i = 0; i < parts.length; i++){
-        if(! Object.prototype.hasOwnProperty.call(formatLabels, parts[i])){
-            return null;
-        }
-    }
-    return {field: field, formats: parts};
-}
-
-var wpgsiFormComputed = {
-    // What one row will look like: text stays, each {{field}} or {{field|format}} becomes a chip
-    RowPreview(){
-        var fields  = this.DataSourceFields[this.DataSourceID] || {};
-        var formats = this.Options.formats || {};
-        var labels  = this.FormatLabels;
-        var preview = [];
-        for(var column in this.WorksheetColumnsTitle){
-            var relation = this.Relations[column];
-            if(Array.isArray(relation)){
-                relation = relation.join(', ');
-            }
-            relation = String(relation || '');
-            var parts = [], last = 0, index = 0, match;
-            var pattern = /\{\{([^{}]+)\}\}/g;
-            while((match = pattern.exec(relation)) !== null){
-                var parsed = wpgsiParsePlaceholder(match[1], fields, labels);
-                if(parsed){
-                    if(match.index > last){
-                        parts.push({type: 'text', text: relation.slice(last, match.index)});
-                    }
-                    parts.push({type: 'field', index: index, field: parsed.field, label: fields[parsed.field] || parsed.field, format: parsed.formats.join('|'), chain: parsed.formats.length > 1});
-                    last = match.index + match[0].length;
+        if(problem){
+            event.preventDefault();
+            this.Notice = {text: problem, error: true};
+            this.$nextTick(function(){
+                if(focus && document.getElementById(focus)){
+                    document.getElementById(focus).focus();
                 }
-                index++;
-            }
-            if(last < relation.length){
-                parts.push({type: 'text', text: relation.slice(last)});
-            }
-            parts = parts.filter(function(part){ return part.type === 'field' || part.text.trim() !== ''; });
-            preview.push({column: column, parts: parts, cellFormat: formats[column] ? (labels[formats[column]] || formats[column]) : ''});
+            });
+            return;
         }
-        return preview;
+        this.Leaving = true;
+    },
+    // Sends sample data through the saved integration, same as "Send test row" in the list
+    sendTestRow(){
+        var self = this;
+        this.Sending = true;
+        this.Notice  = {text: this.Text.sending, error: false};
+        this.post({
+            action: 'wpgsi_sendTestRow',
+            integrationID: frontEnd.IntegrationID,
+            wpgsi_nonce: frontEnd.testNonce
+        }).then(function(response){
+            self.Sending = false;
+            self.Notice  = {text: String(response[1]), error: ! response[0]};
+        }).catch(function(){
+            self.Sending = false;
+            self.Notice  = {text: self.Text.requestFailed, error: true};
+        });
     }
 };
 
-if(document.getElementById("vuejs-app-div") && (frontEnd.CurrentPage === "new" || frontEnd.CurrentPage === "edit")){
-    var wpgsiIsEdit  = frontEnd.CurrentPage === "edit";
-    var wpgsiOptions = wpgsiOptionsData();
+if(document.getElementById("vuejs-app-div") && typeof frontEnd !== 'undefined' && (frontEnd.CurrentPage === "new" || frontEnd.CurrentPage === "edit")){
+    var wpgsiIsEdit = frontEnd.CurrentPage === "edit";
+    var wpgsiTitles = Object.assign({}, wpgsiIsEdit ? frontEnd.WorksheetColumnsTitle : {});
     var app = new Vue({
         el: '#vuejs-app-div',
+        components: { 'wpgsi-picker': wpgsiPicker },
         data: {
-            ok: wpgsiIsEdit,
-            DisplayIcon: false,
+            // Saved with the integration
             IntegrationTitle: wpgsiIsEdit ? frontEnd.IntegrationTitle : "",
             DataSource: wpgsiIsEdit ? frontEnd.DataSource : "",
             DataSourceID: wpgsiIsEdit ? frontEnd.DataSourceID : "",
-            DataSourceTitles: JSON.parse(frontEnd.DataSourceTitles),
-            DataSourceFields: JSON.parse(frontEnd.DataSourceFields),
             Worksheet: wpgsiIsEdit ? frontEnd.Worksheet : "",
-            WorksheetID: wpgsiIsEdit ? frontEnd.WorksheetID : "",
+            WorksheetID: wpgsiIsEdit ? String(frontEnd.WorksheetID) : "",
             Spreadsheet: wpgsiIsEdit ? frontEnd.Spreadsheet : "",
             SpreadsheetID: wpgsiIsEdit ? frontEnd.SpreadsheetID : "",
-            SpreadsheetWorksheet: "",
-            GoogleSpreadsheets: JSON.parse(frontEnd.GoogleSpreadsheets),
-            WorksheetColumnsTitle: (wpgsiIsEdit && frontEnd.WorksheetColumnsTitle) ? frontEnd.WorksheetColumnsTitle : {},
-            DisplaySheets: {},
-            Relations: (wpgsiIsEdit && frontEnd.Relations) ? frontEnd.Relations : {},
-            Options: wpgsiOptions,
-            OptionsOpen: wpgsiOptionsOpen(wpgsiOptions),
-            FormatLabels: wpgsiFormatLabels(),
-            Carets: {}
+            WorksheetColumnsTitle: wpgsiTitles,
+            Relations: Object.assign({}, wpgsiIsEdit ? frontEnd.Relations : {}),
+            Options: wpgsiOptionsData(),
+            // Lists
+            DataSourceTitles: wpgsiJson(frontEnd.DataSourceTitles),
+            DataSourceFields: wpgsiJson(frontEnd.DataSourceFields),
+            GoogleSpreadsheets: wpgsiJson(frontEnd.GoogleSpreadsheets),
+            FormatLabels: wpgsiJson(frontEnd.FormatLabels),
+            FieldFormats: !! frontEnd.FieldFormats,
+            Text: wpgsiJson(frontEnd.Text),
+            // State of the page
+            ActiveColumn: Object.keys(wpgsiTitles)[0] || '',
+            Panel: 'fields',
+            OpenMenu: '',
+            FieldQuery: '',
+            Loading: false,
+            Refreshing: false,
+            Sending: false,
+            Dirty: false,
+            Notice: {text: '', error: false}
         },
         computed: wpgsiFormComputed,
         methods: wpgsiFormMethods,
+        watch: {
+            IntegrationTitle: 'changed',
+            DataSourceID: 'changed',
+            SpreadsheetID: 'changed',
+            Worksheet: 'changed',
+            WorksheetColumnsTitle: 'changed',
+            Relations: { handler: 'changed', deep: true },
+            Options: { handler: 'changed', deep: true }
+        },
+        created: function(){
+            // Not shown on the page, so not reactive
+            this.Drafts  = {};
+            this.Carets  = {};
+            this.Dragged = '';
+            this.Request = 0;
+            this.Leaving = false;
+        },
         mounted: function(){
-            if(wpgsiIsEdit && frontEnd.SpreadsheetID && frontEnd.WorksheetID){
-                this.SpreadsheetWorksheet = btoa([frontEnd.SpreadsheetID, frontEnd.WorksheetID]);
+            var self = this;
+            // Edit page of a big account: the other tabs of the saved spreadsheet
+            if(this.GoogleSpreadsheets[this.SpreadsheetID]){
+                this.loadTabs(this.SpreadsheetID, function(){});
             }
-            this.wpgsiDisplaySheets();
+            var wait = document.getElementById('wpgsiFormWait');
+            if(wait){
+                wait.parentNode.removeChild(wait);
+            }
+            // The editor ends at the bottom of the window, also with notices above it (wpgsi-admin.css)
+            function fit(){
+                var top = self.$el.getBoundingClientRect().top + window.pageYOffset;
+                self.$el.style.setProperty('--wpgsi-top', Math.round(top + 24) + 'px');
+            }
+            fit();
+            window.addEventListener('load', fit);
+            window.addEventListener('resize', fit);
+            // Leaving with unsaved changes: the browser asks first
+            window.addEventListener('beforeunload', function(event){
+                if(self.Dirty && ! self.Leaving){
+                    event.preventDefault();
+                    event.returnValue = '';
+                }
+            });
+            document.addEventListener('click', function(){ self.OpenMenu = ''; });
+            document.addEventListener('keydown', function(event){
+                if(event.key === 'Escape'){
+                    self.OpenMenu = '';
+                }
+            });
         }
     });
 }

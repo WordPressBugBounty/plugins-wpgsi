@@ -233,23 +233,34 @@ class Wpgsi_Google_Sheet {
      * @uses 
      */
 	public function wpgsi_spreadsheets(){
-		# If passed parameter is Array and Not String  || Creating Query URL
-		$returns = (isset($this->wpgsi_token()['access_token'])) ? wp_remote_get("https://www.googleapis.com/drive/v3/files?access_token=" . $this->wpgsi_token()['access_token']) : FALSE;
-		# Check and Balance the $returns
-		if(is_wp_error($returns) OR !isset($returns['response']['code']) OR $returns['response']['code'] != 200){
-			$this->common->wpgsi_log(get_class($this),__METHOD__,"312","ERROR: spreadsheets returns failed. Response is : " . json_encode($returns));
-			return array(FALSE, json_encode($returns));
+		$token = $this->wpgsi_token();
+		if(! isset($token['access_token'])){
+			$this->common->wpgsi_log(get_class($this),__METHOD__,"312","ERROR: spreadsheets returns failed. No access token.");
+			return array(FALSE, "ERROR: no access token.");
 		}
-
-		$spreadsheets 	= array();
-		$body 			= json_decode($returns['body'], TRUE);
-		$files 			= $body['files'];
-		# Looping the CSV files 
-		foreach($files as $file){
-			if($file['mimeType'] == "application/vnd.google-apps.spreadsheet"){
-				$spreadsheets[$file['id']] = $file['name'];
+		# Google sends the list in pages (100 files unless asked for more); pageToken asks for the next one
+		$url = "https://www.googleapis.com/drive/v3/files?access_token=" . $token['access_token'] . "&pageSize=1000"
+				. "&q=" . rawurlencode("mimeType='application/vnd.google-apps.spreadsheet'")
+				. "&fields=" . rawurlencode("nextPageToken,files(id,name,mimeType)");
+		$spreadsheets = array();
+		$pageToken    = '';
+		$pages        = 0;
+		do {
+			$returns = wp_remote_get($url . ($pageToken !== '' ? "&pageToken=" . rawurlencode($pageToken) : ""));
+			# Check and Balance the $returns
+			if(is_wp_error($returns) OR !isset($returns['response']['code']) OR $returns['response']['code'] != 200){
+				$this->common->wpgsi_log(get_class($this),__METHOD__,"312","ERROR: spreadsheets returns failed. Response is : " . json_encode($returns));
+				return array(FALSE, json_encode($returns));
 			}
-		}
+			$body = json_decode($returns['body'], TRUE);
+			foreach((isset($body['files']) ? $body['files'] : array()) as $file){
+				if($file['mimeType'] == "application/vnd.google-apps.spreadsheet"){
+					$spreadsheets[$file['id']] = $file['name'];
+				}
+			}
+			$pageToken = isset($body['nextPageToken']) ? (string) $body['nextPageToken'] : '';
+			$pages++;
+		} while($pageToken !== '' AND $pages < 50);
 		return array(TRUE, $spreadsheets);
 	}
 
@@ -356,9 +367,9 @@ class Wpgsi_Google_Sheet {
      * @param array  $token   Google Service account token.
      * @uses 		 class method's to get the data 
     */
-	public function wpgsi_spreadsheetsAndWorksheets(){
+	public function wpgsi_spreadsheetsAndWorksheets($fresh = FALSE){
 		# Cached for 5 minutes (since 3.9.0): this asks Google once per spreadsheet, and pages called it twice
-		if(! $this->wpgsi_refresh_requested()){
+		if(! $fresh AND ! $this->wpgsi_refresh_requested()){
 			if(isset(self::$memoryCache['wpgsi_sheets_list'])){
 				return self::$memoryCache['wpgsi_sheets_list'];
 			}
@@ -377,51 +388,48 @@ class Wpgsi_Google_Sheet {
 	}
 
 	/**
-	 * Spreadsheets and worksheets straight from Google (see wpgsi_spreadsheetsAndWorksheets for the cached version).
+	 * How many spreadsheets get their tabs together with the list. Google allows 60 reads a minute per account,
+	 * so in a big account the tabs of the others are loaded when one is chosen (wpgsi_worksheetList).
 	 * @since    3.9.0
 	 */
+	const TABS_WITH_LIST = 40;
+
+	/**
+	 * Spreadsheets and worksheets straight from Google (see wpgsi_spreadsheetsAndWorksheets for the cached version).
+	 * @since    3.9.0
+	 * @return   array    array(TRUE, array(spreadsheet ID => array(name, tabs))), tabs are NULL when they are not loaded.
+	 */
 	private function wpgsi_spreadsheetsAndWorksheets_uncached(){
-		# If passed parameter is Array and Not String  || Creating Query URL
-		$returns = (isset($this->wpgsi_token()['access_token'])) ? wp_remote_get("https://www.googleapis.com/drive/v3/files?access_token=" . $this->wpgsi_token()['access_token'] ) : FALSE;
-		# Response Status Check 
-		if(is_wp_error($returns) OR ! isset($returns['response']['code']) OR $returns['response']['code'] != 200){
-			$this->common->wpgsi_log(get_class($this), __METHOD__, "322", "ERROR:  on getting shared spreadsheets. " . json_encode($returns));
-			return array(FALSE, json_encode($returns));
+		$spreadsheets = $this->wpgsi_spreadsheets();
+		if(! $spreadsheets[0]){
+			return $spreadsheets;
 		}
-		# Func variables and array's;
-		$body 					= json_decode($returns['body'], TRUE);
-		$files 					= $body['files'];
-		$spreadsheets 			= array();
-		$spreadsheetsWorksheet  = array();
-		# Sorting Spreadsheet Only ;
-		foreach($files as $file){
-			if($file['mimeType'] == "application/vnd.google-apps.spreadsheet"){
-				$spreadsheets[ $file['id'] ] = $file['name'];
-			}
-		}
-		# Getting worksheets of those spreadsheets
-		foreach($spreadsheets as $spreadsheetsKey => $spreadsheetsName){
-			# Creating URL 
-			$worksheetsReturns = (isset($this->wpgsi_token()['access_token'])) ? wp_remote_get("https://sheets.googleapis.com/v4/spreadsheets/" . $spreadsheetsKey . "/?access_token=" . $this->wpgsi_token()['access_token'] ) : FALSE;
-			# There Maybe an ERROR || Object as array ;
-			if(! is_wp_error($worksheetsReturns) && isset($worksheetsReturns['response']['code']) && $worksheetsReturns['response']['code'] == 200){
-				# JSON to PHP Array;
-				$worksheetsResponseBody = json_decode($worksheetsReturns['body'], TRUE);
-				# Temporary worksheets Holder;
-				$sheets = array();
-				# Looping spreadsheets;
-				foreach($worksheetsResponseBody['sheets'] as $value){
-					$sheets[$value['properties']['sheetId']] = $value['properties']['title'];
+		$list    = array();
+		$asked   = 0;
+		$loaded  = 0;
+		$failed  = 0;			# in a row
+		$error   = '';
+		foreach($spreadsheets[1] as $spreadsheetID => $name){
+			$tabs = NULL;
+			# After 3 failures in a row Google is down or busy: don't keep the page waiting
+			if($asked < self::TABS_WITH_LIST AND $failed < 3){
+				$asked++;
+				$worksheets = $this->wpgsi_worksheets_uncached((string) $spreadsheetID);
+				if($worksheets[0]){
+					$tabs   = $worksheets[1];
+					$failed = 0;
+					$loaded++;
+				} else {
+					$error  = $worksheets[1];
+					$failed++;
 				}
-				# Populating $spreadsheetsWorksheet Array For Output ;
-				$spreadsheetsWorksheet[$spreadsheetsKey] = array($spreadsheetsName, $sheets);
-			}else{
-				$this->common->wpgsi_log(get_class( $this ),__METHOD__,"323", json_encode($worksheetsReturns));
-				return array(FALSE, json_encode($worksheetsReturns));
 			}
+			$list[$spreadsheetID] = array($name, $tabs);
 		}
-		# Returns || Remember It's an array so Git tha value on that Way ;
-		return array(TRUE, $spreadsheetsWorksheet);
+		if($asked AND ! $loaded){
+			return array(FALSE, $error);
+		}
+		return array(TRUE, $list);
 	}
 
 	/**
@@ -441,7 +449,7 @@ class Wpgsi_Google_Sheet {
 			return array( FALSE, "ERROR: spreadsheets_id is Empty. from  wpgsi_columnTitle func");
 		}
 		# If passed parameter is Array and Not String  || Creating Query URL
-		$request = (isset($this->wpgsi_token()['access_token'])) ? wp_remote_get( 'https://sheets.googleapis.com/v4/spreadsheets/' . $spreadsheets_id . '/values/' . $worksheet_name . '!A1:YZ1?access_token=' . $this->wpgsi_token()['access_token']) : FALSE;
+		$request = (isset($this->wpgsi_token()['access_token'])) ? wp_remote_get( 'https://sheets.googleapis.com/v4/spreadsheets/' . $spreadsheets_id . '/values/' . rawurlencode($worksheet_name) . '!A1:YZ1?access_token=' . $this->wpgsi_token()['access_token']) : FALSE;
 		
 		# If Not response code is not 200 then return ERROR with ERROR code 
 		if(is_wp_error($request) OR ! isset($request['response']['code']) OR $request['response']['code'] != 200){
@@ -492,7 +500,7 @@ class Wpgsi_Google_Sheet {
 			return array( FALSE, "ERROR: spreadsheets_id is Empty.");
 		}
 		# If passed parameter is Array and Not String  || Creating Query URL
-		$request = (isset($this->wpgsi_token()['access_token'])) ? wp_remote_get( 'https://sheets.googleapis.com/v4/spreadsheets/' . $spreadsheets_id . '/values/' . $worksheet_name . '?access_token=' . $this->wpgsi_token()['access_token']) : FALSE;
+		$request = (isset($this->wpgsi_token()['access_token'])) ? wp_remote_get( 'https://sheets.googleapis.com/v4/spreadsheets/' . $spreadsheets_id . '/values/' . rawurlencode($worksheet_name) . '?access_token=' . $this->wpgsi_token()['access_token']) : FALSE;
 		# If Not response code is not 200 then return ERROR with ERROR code 
 		if(is_wp_error($request) OR ! isset($request['response']['code']) OR $request['response']['code'] != 200){
 			$this->common->wpgsi_log(get_class( $this ), __METHOD__, "327", "ERROR: on getting worksheet data || worksheet name '" . $worksheet_name . "', Response is : " . json_encode($request));
@@ -515,20 +523,16 @@ class Wpgsi_Google_Sheet {
 		}
 		# changing data 
 		foreach ( $workSheet as $rowID => $row) {
+			$cells = array();
 			foreach ($row as $cellID => $cellValue) {
-				# removing disable columns 
-				if( empty( $disableColumns ) OR ! is_array( $disableColumns ) ){
-					# removing Single quotes, Double quotes
-					$workSheet[$rowID][$cellID] = (! empty($cellValue) ) ?  htmlentities($cellValue, ENT_QUOTES, 'UTF-8') : "";
-				} else {
-					if(in_array($cellID, $disableColumns)){
-						unset($workSheet[$rowID][$cellID]);
-					} else {
-						# removing Single quotes, Double quotes & stripslashes
-						$workSheet[$rowID][$cellID] = (! empty($cellValue) ) ?  htmlentities($cellValue,  ENT_QUOTES, 'UTF-8') : "";
-					}
+				# Hidden columns are left out; the others move up, so every row stays a plain list
+				if(is_array($disableColumns) AND in_array((string) $cellID, array_map('strval', $disableColumns), TRUE)){
+					continue;
 				}
+				# Encoded for HTML
+				$cells[] = htmlentities((string) $cellValue, ENT_QUOTES, 'UTF-8');
 			}
+			$workSheet[$rowID] = $cells;
 		}
 		# main 
 		return array(TRUE, $workSheet);

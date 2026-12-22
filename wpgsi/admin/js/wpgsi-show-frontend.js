@@ -23,6 +23,7 @@
     }
     var core    = WpgsiTableCore;
     var titles  = rows.shift() || [];
+    var showing = script.getAttribute('data-showing') || 'Showing %1$s to %2$s of %3$s rows';
     var perPage = parseInt(script.getAttribute('data-rows'), 10) || 25;
 
     new Vue({
@@ -45,11 +46,20 @@
             },
             navText: function(){
                 var info = this.pageInfo;
-                return 'Showing <b>' + info.from + '</b> to <b>' + info.to + '</b> of <b>' + info.total + '</b> entries';
+                return showing.replace('%1$s', '<b>' + info.from + '</b>').replace('%2$s', '<b>' + info.to + '</b>').replace('%3$s', '<b>' + info.total + '</b>');
             },
             // The template keeps quotes, < > and & out of its markup (wptexturize would change them), so these live here
             isSorted: function(){
                 return this.sortColumn > -1;
+            },
+            hasPages: function(){
+                return this.pageInfo.pages > 1;
+            },
+            previousClass: function(){
+                return this.pageInfo.page === 1 ? 'wpgsi-off' : '';
+            },
+            nextClass: function(){
+                return this.pageInfo.page === this.pageInfo.pages ? 'wpgsi-off' : '';
             },
             sortArrow: function(){
                 return this.sortDir === 'asc' ? '▲' : '▼';
@@ -84,9 +94,16 @@
             cell: function(row, column){
                 return (row && row[column] !== undefined && row[column] !== null) ? row[column] : '';
             },
+            // Dates, times and numbers stay on one line
+            cellClass: function(row, column){
+                return /^[\d\s.,:\/+-]{1,20}$/.test(String(this.cell(row, column))) ? 'wpgsi-one-line' : '';
+            },
+            hasValue: function(row, column){
+                return this.cell(row, column) !== '';
+            },
             // List layout: the extra columns after the first, when they have a value
             showMeta: function(row, column){
-                return column > 0 && this.cell(row, column) !== '';
+                return column > 0 && this.hasValue(row, column);
             }
         }
     });

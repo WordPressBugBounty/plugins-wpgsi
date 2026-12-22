@@ -1,124 +1,190 @@
-<div class="wrap" >
-	<div id="icon-options-general" class="icon32"> </div>
-	<h1> <?php esc_attr_e( "show Google sheet on Page & Page.", "wpgsi" ); ?> </h1>
+<?php
 
-    <div id='wpgsi-show'> 
-        <!-- <pre> {{$data}} </pre> -->
-        <!-- <pre> {{disableColumns}} </pre> -->
-        <br>
-        <!-- settings Starts starts -->
-        <table class="widefat">
-            <tbody>
-                <tr class="" >
-                    <td class="row-title">
-                        <label for="tablecell"> <?php esc_attr_e('New Settings', 'wpgsi');?> </label>
-                    </td>
-                    <td id="gData">
-                        <form name="googleSheetShowSettings" method="POST" name='settingsForm' action="<?php echo esc_url(admin_url('admin-post.php')); ?>" > 
-                            <!-- Form Submission  Fields Starts -->
-                            <input type="hidden" name="action"          value="save_google_show">
-                            <input type="hidden" name="nonce"           value="<?php echo wp_create_nonce('wpgsi-googleShow-nonce'); ?>"> 
-                            <input type="hidden" name="editID"          value="<?php echo $id ?>"> 
+/**
+ * New / edit sheet table: settings and a preview. Vue app: admin/js/wpgsi-show.js (search, sort and pages: wpgsi-table-core.js).
+ * $id is the ID of the sheet table on the edit page, FALSE on the new page.
+ * @since      3.7.3
+ */
+if ( !defined( 'ABSPATH' ) ) {
+    exit;
+}
+$wpgsiListUrl = admin_url( 'admin.php?page=wpgsi-show' );
+?>
+<div class="wrap wpgsi-tables">
+	<h1 class="wp-heading-inline"><?php 
+echo ( $id ? esc_html__( 'Edit sheet table', 'wpgsi' ) : esc_html__( 'New sheet table', 'wpgsi' ) );
+?></h1>
+	<a class="page-title-action" href="<?php 
+echo esc_url( $wpgsiListUrl );
+?>">&larr; <?php 
+esc_html_e( 'All sheet tables', 'wpgsi' );
+?></a>
+	<hr class="wp-header-end">
+	<?php 
+if ( !get_option( 'wpgsi_google_credential', FALSE ) ) {
+    $this->common->wpgsi_no_credential_notice();
+}
+?>
 
-                            <input type="hidden" name="showNumberOfRows":value="showNumberOfRows"> 
-                            <input type="hidden" name="spreadsheetID"   :value="spreadsheetID"> 
-                            <input type="hidden" name="spreadsheetName" :value="spreadsheetName"> 
-                            <input type="hidden" name="worksheetID"     :value="worksheetID"> 
-                            <input type="hidden" name="worksheetName"   :value="worksheetName"> 
-                            <!-- select the google sheet from dropdown  -->
-                            <select name='googleSpreadsheetAndWorksheet' v-model="selectedSpreadSheetWorkSheet" id='googleSpreadsheetAndWorksheet'>
-                                <option value=""><?php _e('Select your Google sheet ...', 'wpgsi');?></option>
-                                <option :value="value" v-for="(name,value, index) in spreadSheetWorkSheets"> {{name}} </option>
-                            </select>  &nbsp;
-                            <!--  select dropdown sync  -->
-                            <?php
-                                echo"<select name='syncFrequency' v-model='syncFrequency'  id='syncFrequencyID'> ";
-                                    foreach($this->syncFrequency as $key => $value) {
-                                        echo"<option value='".$key."'>".$value."</option>";
-                                    }
-                                echo"</select> &nbsp;";
-                            ?>
-                            <!--   hidden select start  -->
-                            <input type="hidden" name="disableColumns" :value="disableColumns" />
-                            <!--   hidden select ends  -->
-                            <!--   Save Settings button  -->
-                            <button type="submit" class='button-secondary'>  
-                                <span style='padding-top:3px;' class="dashicons dashicons-saved"></span> Save Settings 
-                            </button>  &nbsp; 
-                        </form>
-                    </td>
-                </tr>
-            </tbody>
-        </table>   
-        <!-- settings Starts ends -->
-        
-        <br class="clear"/>
+	<div id="wpgsi-show" v-cloak>
+		<form method="post" action="<?php 
+echo esc_url( admin_url( 'admin-post.php' ) );
+?>" @submit="submitForm($event)">
+			<input type="hidden" name="action"           value="save_google_show">
+			<input type="hidden" name="nonce"            value="<?php 
+echo esc_attr( wp_create_nonce( 'wpgsi-googleShow-nonce' ) );
+?>">
+			<input type="hidden" name="editID"           value="<?php 
+echo ( $id ? absint( $id ) : '' );
+?>">
+			<input type="hidden" name="spreadsheetName"  :value="spreadsheetName">
+			<input type="hidden" name="worksheetName"    :value="worksheetName">
+			<input type="hidden" name="disableColumns"   :value="hidden.join(',')">
+			<table class="form-table" role="presentation">
+				<tbody>
+					<tr>
+						<th scope="row"><label for="wpgsiShowSpreadsheet"><?php 
+esc_html_e( 'Spreadsheet', 'wpgsi' );
+?></label></th>
+						<td>
+							<select id="wpgsiShowSpreadsheet" name="spreadsheetID" v-model="spreadsheetID" @change="pickSpreadsheet()">
+								<option value=""><?php 
+esc_html_e( 'Choose a spreadsheet', 'wpgsi' );
+?></option>
+								<option v-for="item in spreadsheetList" :key="item.value" :value="item.value">{{ item.label }}<template v-if="item.note"> ({{ item.note }})</template></option>
+							</select>
+							<p class="description"><?php 
+esc_html_e( 'Not in the list?', 'wpgsi' );
+?> <?php 
+echo $this->common->wpgsi_share_hint( '@click="refreshSpreadsheets()" :disabled="loading"' );
+?></p>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row"><label for="wpgsiShowTab"><?php 
+esc_html_e( 'Tab', 'wpgsi' );
+?></label></th>
+						<td>
+							<select id="wpgsiShowTab" name="worksheetID" v-model="worksheetID" @change="pickTab()" :disabled="! tabList.length">
+								<option value=""><?php 
+esc_html_e( 'Choose a tab', 'wpgsi' );
+?></option>
+								<option v-for="tab in tabList" :key="tab.id" :value="tab.id">{{ tab.name }}</option>
+							</select>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row"><label for="wpgsiShowName"><?php 
+esc_html_e( 'Name', 'wpgsi' );
+?></label></th>
+						<td>
+							<input type="text" class="regular-text" id="wpgsiShowName" name="tableName" v-model="name" :placeholder="defaultName">
+							<p class="description"><?php 
+esc_html_e( 'Only you see this name, in lists and in the block. Empty: the names of the spreadsheet and the tab.', 'wpgsi' );
+?></p>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row"><label for="wpgsiShowSync"><?php 
+esc_html_e( 'Update from Google', 'wpgsi' );
+?></label></th>
+						<td>
+							<select id="wpgsiShowSync" name="syncFrequency" v-model="syncFrequency">
+								<?php 
+foreach ( $this->syncFrequency as $wpgsiKey => $wpgsiLabel ) {
+    ?>
+									<option value="<?php 
+    echo esc_attr( $wpgsiKey );
+    ?>"><?php 
+    echo esc_html( $wpgsiLabel );
+    ?></option>
+								<?php 
+}
+?>
+							</select>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row"><label for="wpgsiShowRows"><?php 
+esc_html_e( 'Rows per page', 'wpgsi' );
+?></label></th>
+						<td>
+							<select id="wpgsiShowRows" name="showNumberOfRows" v-model.number="perPage">
+								<?php 
+foreach ( array(
+    5,
+    10,
+    25,
+    50,
+    75,
+    100
+) as $wpgsiNumber ) {
+    ?>
+									<option value="<?php 
+    echo $wpgsiNumber;
+    ?>"><?php 
+    echo $wpgsiNumber;
+    ?></option>
+								<?php 
+}
+?>
+							</select>
+						</td>
+					</tr>
+				</tbody>
+			</table>
+			<p class="wpgsi-tables-save">
+				<button type="submit" class="button button-primary" :disabled="loading"><?php 
+echo ( $id ? esc_html__( 'Save changes', 'wpgsi' ) : esc_html__( 'Save sheet table', 'wpgsi' ) );
+?></button>
+				<span class="spinner wpgsi-inline-spinner" :class="{ 'is-active': loading }"></span>
+				<span class="wpgsi-tables-message" :class="{ 'is-error': message.error }" role="status">{{ message.text }}</span>
+			</p>
+		</form>
 
-        <!--  Display Table starts  v-show="googleSheetData.length" -->
-        <p  v-show="googleSheetData.length"><strong>Google sheet Table view</strong></p>
-       
-        <table class="widefat" id='wpgsiDataTable'  v-show="googleSheetData.length">
-            <!-- Search bar -->
-            <thead id='wpgsiTableHeaderOne'>
-                <tr id='wpgsiTableHeaderSearchBar'>
-                    <td v-bind:colspan="googleSheetTitles.length" title='Select the number, it will be the default number of rows displayed in the table.'> 
-                        <span>
-                            <select id='showNumberOfRowsDropdown' v-model="showNumberOfRows">
-                                <option value="5">    5    </option>
-                                <option value="10">   10   </option>
-                                <option value="25">   25   </option>
-                                <option value="50">   50   </option>
-                                <option value="75">   75   </option>
-                                <option value="100">  100  </option>
-                            </select>
-                        </span>
-                        <span style='float:right;'>
-                            Search: <input type='text' v-model="searchField" id='searchFieldID'>  
-                        </span>
-                    </td>
-                </tr>
-            </thead>
-            <!-- Real Header -->
-            <thead id='wpgsiTableHeaderTwo'>
-                <tr id='wpgsiTableTitleTr'>
-                    <td title='Double-click to disable the display of this column. SORRY ! not is in the Free version.' v-for="(titleItem, columnIndex) in googleSheetTitles" @click="sortingTableRowsByColumn(columnIndex)" @dblclick="disableColumnToDisplay(columnIndex)" :class="[disableColumns.includes(columnIndex) ? cssClass : '']">
-                        <strong> {{titleItem}} </strong>
-                    </td>
-                </tr>
-            </thead>
-            <!-- Table body -->
-            <tbody id='wpgsiTableBody'>
-                <tr v-for="(row, index) in googleSheetDataForTableRender" :class=" index % 2 ? '' : 'alternate' ">
-                    <td v-for="(item, tdIndex) in row" v-html="item"></td>
-                </tr>
-            </tbody>
-            <!-- next and Previous bar  -->
-            <tfoot id='wpgsiTableFooterTwo'>
-                <tr id='wpgsiTableFooterNavigationBar'>
-                    <td v-bind:colspan="googleSheetTitles.length"> 
-                        <span>  Showing <b> {{ (currentPage - 1) * showNumberOfRows }} </b> to <b> {{ currentPage * showNumberOfRows  }} </b> of <b> {{ googleSheetData.length }} </b> entries </span>
-                        <span style='float:right;'> 
-                            <a href='#' id='movePrevious' @click="movePrevious()"> <span class='dashicons dashicons-arrow-left-alt2'></span> Previous </a>
-                            |
-                            <a href='#' id='moveNext' @click="moveNext()"> Next <span class='dashicons dashicons-arrow-right-alt2'></span> </a>
-                        </span>
-                    </td>
-                </tr>
-            </tfoot>
-            <!-- footer title bar -->
-            <tfoot id='wpgsiTableFooterOne'>
-                <tr id='wpgsiTableFooterTr'>
-                    <td v-for="titleItem in googleSheetTitles"> <strong>  {{titleItem}}  </strong> </td>
-                </tr>
-            </tfoot>
-        </table>
-        <!--  Display Table Ends -->
-    </div>
-</div> 
- <!-- table style -->
-<style>
-    .cssClass{
-        background-color: #3B3C36;
-        color: white !important;
-    }
-</style>
+		<div v-if="columnCount">
+			<h2><?php 
+esc_html_e( 'Preview', 'wpgsi' );
+?></h2>
+			<?php 
+?>
+			<p><input type="search" v-model="search" placeholder="<?php 
+esc_attr_e( 'Search', 'wpgsi' );
+?>" aria-label="<?php 
+esc_attr_e( 'Search', 'wpgsi' );
+?>"></p>
+			<div class="wpgsi-tables-scroll">
+				<table class="widefat striped">
+					<thead>
+						<tr>
+							<th scope="col" v-for="column in columnCount" :key="column" :class="{ 'is-hidden-column': isHidden(column - 1) }">
+								<button type="button" class="button-link wpgsi-tables-title" @click="sortBy(column - 1)"><span v-html="cell(titles, column - 1) || '&nbsp;'"></span> {{ arrow(column - 1) }}</button>
+								<?php 
+?>
+							</th>
+						</tr>
+					</thead>
+					<tbody>
+						<tr v-for="row in pageInfo.rows">
+							<td v-for="column in columnCount" :key="column" :class="{ 'is-hidden-column': isHidden(column - 1) }" v-html="cell(row, column - 1)"></td>
+						</tr>
+						<tr v-if="! pageInfo.rows.length"><td :colspan="columnCount"><?php 
+esc_html_e( 'No matching rows.', 'wpgsi' );
+?></td></tr>
+					</tbody>
+				</table>
+			</div>
+			<p>
+				{{ showing }}
+				<template v-if="pageInfo.pages > 1">
+					<button type="button" class="button" @click="page = pageInfo.page - 1" :disabled="pageInfo.page === 1"><?php 
+esc_html_e( 'Previous', 'wpgsi' );
+?></button>
+					<button type="button" class="button" @click="page = pageInfo.page + 1" :disabled="pageInfo.page === pageInfo.pages"><?php 
+esc_html_e( 'Next', 'wpgsi' );
+?></button>
+				</template>
+			</p>
+		</div>
+	</div>
+</div>

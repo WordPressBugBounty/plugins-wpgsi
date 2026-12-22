@@ -1,120 +1,186 @@
-<div class="wrap">
-    <div id="icon-options-general" class="icon32"> </div>
-    
-    <h2> 
-        <?php 
-esc_attr_e( "Google Sheet table view list", "wpgsi" );
-?> 
-        <a class="button-secondary" href="<?php 
-echo admin_url( 'admin.php?page=wpgsi-show&action=new' );
-?> " title="<?php 
-esc_attr_e( 'Create new sheet table view' );
-?>"><?php 
-esc_attr_e( 'Create new sheet table view' );
-?></a>
-    </h2>
+<?php
 
-    <div id="wpgsi_google">
-        <br>
-        <table class="widefat">
-            <thead>
-                <tr>
-                    <th> # </th>
-                    <th> Spreadsheet name   </th>
-                    <th> Worksheet  name    </th>
-                    <th style='text-align: center;vertical-align: middle;'> Sync Frequency     </th>
-                    <th style='text-align: center;vertical-align: middle;'> Shortcode          </th>
-                    <th style='text-align: center;vertical-align: middle;'> Status             </th>
-                </tr>
-            </thead>
-
-            <tbody>
-                <?php 
-// getting all wpgsiShow custom post
-$wpgsiShow = get_posts( array(
+/**
+ * List of the sheet tables: Google Sheets shown on the site with a shortcode, block or Elementor widget.
+ * @since      3.7.3
+ */
+if ( !defined( 'ABSPATH' ) ) {
+    exit;
+}
+$wpgsiNewUrl = admin_url( 'admin.php?page=wpgsi-show&action=new' );
+$wpgsiShows = get_posts( array(
     'post_type'      => 'wpgsiShow',
     'post_status'    => 'any',
     'posts_per_page' => -1,
 ) );
-// Looping for creating the row
-foreach ( $wpgsiShow as $key => $value ) {
-    $nonce = wp_create_nonce( 'wpgsi_status_change_' . $value->ID );
-    echo ( $key % 2 ? "<tr>" : "<tr class='alternate'>" );
-    # ID
-    echo "<td>";
-    echo esc_html( $value->ID );
-    echo "<br>";
-    echo "<a href='" . esc_url( admin_url( 'admin.php?page=wpgsi-show&action=edit&id=' ) . $value->ID ) . "'> Edit</a>";
-    echo "|";
-    echo " <a href='" . esc_url( wp_nonce_url( admin_url( 'admin.php?page=wpgsi-show&action=delete&id=' . absint( $value->ID ) ), 'wpgsi_show_delete_' . absint( $value->ID ) ) ) . "' onclick=\"return confirm('" . esc_js( __( 'Delete this table?', 'wpgsi' ) ) . "');\"> Delete</a>";
-    echo "</td>";
-    #Spreadsheet name
-    if ( isset( $value->ID ) and !empty( $value->ID ) ) {
-        echo "<td>";
-        echo esc_html( get_post_meta( $value->ID, 'spreadsheetName', true ) );
-        echo "<br>";
-        echo "<i style='opacity: 0.5; font-size: .85em;'>" . esc_html( get_post_meta( $value->ID, 'spreadsheetID', true ) ) . "<i>";
-        echo "</td>";
-    } else {
-        echo "<td> -- </td>";
-    }
-    # Worksheet name
-    if ( isset( $value->ID ) and !is_null( $value->ID ) ) {
-        echo "<td>";
-        echo esc_html( get_post_meta( $value->ID, 'worksheetName', true ) );
-        echo "<br>";
-        echo "<i style='opacity: 0.5; font-size: .85em;'>" . esc_html( get_post_meta( $value->ID, 'worksheetID', true ) ) . "<i>";
-        echo "</td>";
-    } else {
-        echo "<td> -- </td>";
-    }
-    # Sync status
-    echo "<td style='text-align: center;vertical-align: middle;' >";
-    $syncFrequency = get_post_meta( $value->ID, 'syncFrequency', true );
-    # getting last sync information
-    $lastSyncTime = esc_html( get_post_meta( $value->ID, 'lastSyncTime', true ) );
-    if ( $syncFrequency == 'manually' ) {
-        $sync_nonce = wp_create_nonce( 'wpgsi_sync_' . $value->ID );
-        echo "<a class='button-secondary' title='last sync " . $lastSyncTime . "' href='admin.php?page=wpgsi-show&action=sync&id=" . esc_html( $value->ID ) . "&_wpnonce=" . $sync_nonce . "' > click to sync Google sheet </a>";
-    } else {
-        if ( isset( $this->syncFrequency[$syncFrequency] ) ) {
-            echo esc_html( $this->syncFrequency[$syncFrequency] );
-        }
-        echo "<br>";
-        # check and Balance
-        if ( $lastSyncTime ) {
-            echo "<i style='opacity: 0.5; font-size: .85em;'>last sync " . $lastSyncTime . "</i>";
-        }
-    }
-    echo "</td>";
-    # Showing shotcode
-    echo "<td style='text-align: center;vertical-align: middle;' title='Copy this shortcode and paste it into Page or Post.'> <code> [wpgsi id=\"" . esc_html( $value->ID ) . "\"] </code> </td>";
-    # change this depends on  post status
-    echo "<td style='text-align: center;vertical-align: middle;' title='Enable and Disable sync and display.' >";
-    echo "<input onclick='window.location=\"admin.php?page=wpgsi-show&action=status&id=" . esc_html( $value->ID ) . "&_wpnonce=" . $nonce . "\"'  type='checkbox' name='status' " . (( $value->post_status == 'publish' ? 'checked=checked' : '' )) . ">";
-    echo "</td>";
-    echo "</tr>";
+?>
+<div class="wrap wpgsi-list wpgsi-tables">
+	<h1 class="wp-heading-inline"><?php 
+esc_html_e( 'Sheet tables', 'wpgsi' );
+?></h1>
+	<a class="page-title-action" href="<?php 
+echo esc_url( $wpgsiNewUrl );
+?>"><?php 
+esc_html_e( 'Add sheet table', 'wpgsi' );
+?></a>
+	<hr class="wp-header-end">
+	<?php 
+if ( !get_option( 'wpgsi_google_credential', FALSE ) ) {
+    $this->common->wpgsi_no_credential_notice();
 }
 ?>
-            </tbody>
+	<p><?php 
+esc_html_e( 'Show a tab of a Google Sheet as a table on your site. Copy the shortcode of a table into a page or post.', 'wpgsi' );
+?></p>
 
-            <tfoot>
-                <tr>
-                    <th> # </th>
-                    <th> Spreadsheet name </th>
-                    <th> Worksheet  name  </th>
-                    <th style='text-align: center;vertical-align: middle;'> Sync Frequency      </th>
-                    <th style='text-align: center;vertical-align: middle;'> Shortcode           </th>
-                    <th style='text-align: center;vertical-align: middle;'> Status              </th>
-                </tr>
-            </tfoot>
-        </table>
-        <p class="description">
-            <?php 
-esc_html_e( 'Add a table with the shortcode, the "Google Sheet Table" block, or the Elementor widget.', 'wpgsi' );
+	<table class="widefat striped wpgsi-cards">
+		<thead>
+			<tr>
+				<th scope="col"><?php 
+esc_html_e( 'Name', 'wpgsi' );
+?></th>
+				<th scope="col"><?php 
+esc_html_e( 'Google Sheet', 'wpgsi' );
+?></th>
+				<th scope="col"><?php 
+esc_html_e( 'Updates from Google', 'wpgsi' );
+?></th>
+				<th scope="col"><?php 
+esc_html_e( 'Shortcode', 'wpgsi' );
+?></th>
+				<th scope="col"><?php 
+esc_html_e( 'Show on site', 'wpgsi' );
+?></th>
+			</tr>
+		</thead>
+		<tbody>
+			<?php 
+if ( !$wpgsiShows ) {
+    ?>
+				<tr><td colspan="5"><?php 
+    esc_html_e( 'No sheet tables yet.', 'wpgsi' );
+    ?> <a href="<?php 
+    echo esc_url( $wpgsiNewUrl );
+    ?>"><?php 
+    esc_html_e( 'Add your first sheet table', 'wpgsi' );
+    ?></a></td></tr>
+			<?php 
+}
 ?>
-            <?php 
+			<?php 
+foreach ( $wpgsiShows as $wpgsiShow ) {
+    $showID = absint( $wpgsiShow->ID );
+    $name = Wpgsi_Show::wpgsi_show_name( $wpgsiShow );
+    $spreadsheet = (string) get_post_meta( $showID, 'spreadsheetID', true );
+    $frequency = (string) get_post_meta( $showID, 'syncFrequency', true );
+    $lastSync = (string) get_post_meta( $showID, 'lastSyncTime', true );
+    $isOn = $wpgsiShow->post_status === 'publish';
+    $editUrl = admin_url( 'admin.php?page=wpgsi-show&action=edit&id=' . $showID );
+    $syncUrl = wp_nonce_url( admin_url( 'admin.php?page=wpgsi-show&action=sync&id=' . $showID ), 'wpgsi_sync_' . $showID );
+    $statusUrl = wp_nonce_url( admin_url( 'admin.php?page=wpgsi-show&action=status&id=' . $showID ), 'wpgsi_status_change_' . $showID );
+    $deleteUrl = wp_nonce_url( admin_url( 'admin.php?page=wpgsi-show&action=delete&id=' . $showID ), 'wpgsi_show_delete_' . $showID );
+    /* translators: %s: name of the sheet table */
+    $question = sprintf( __( 'Delete the sheet table "%s"? Pages that use its shortcode will show nothing there. Your Google Sheet is not changed.', 'wpgsi' ), $name );
+    ?>
+				<tr>
+					<td>
+						<strong><a class="row-title" href="<?php 
+    echo esc_url( $editUrl );
+    ?>"><?php 
+    echo esc_html( $name );
+    ?></a></strong>
+						<div class="row-actions visible">
+							<span><a href="<?php 
+    echo esc_url( $editUrl );
+    ?>"><?php 
+    esc_html_e( 'Edit', 'wpgsi' );
+    ?></a> | </span>
+							<span><a href="<?php 
+    echo esc_url( $syncUrl );
+    ?>"><?php 
+    esc_html_e( 'Update now', 'wpgsi' );
+    ?></a> | </span>
+							<span class="delete"><a href="<?php 
+    echo esc_url( $deleteUrl );
+    ?>" onclick="return confirm('<?php 
+    echo esc_js( $question );
+    ?>');"><?php 
+    esc_html_e( 'Delete', 'wpgsi' );
+    ?></a></span>
+						</div>
+					</td>
+					<td data-label="<?php 
+    esc_attr_e( 'Google Sheet', 'wpgsi' );
+    ?>">
+						<?php 
+    if ( $spreadsheet !== '' ) {
+        ?>
+							<a href="<?php 
+        echo esc_url( 'https://docs.google.com/spreadsheets/d/' . rawurlencode( $spreadsheet ) . '/edit#gid=' . rawurlencode( (string) get_post_meta( $showID, 'worksheetID', true ) ) );
+        ?>" target="_blank" rel="noopener noreferrer"><?php 
+        echo esc_html( get_post_meta( $showID, 'spreadsheetName', true ) );
+        ?></a><br>
+							<span class="description"><?php 
+        esc_html_e( 'Tab:', 'wpgsi' );
+        ?> <?php 
+        echo esc_html( get_post_meta( $showID, 'worksheetName', true ) );
+        ?></span>
+						<?php 
+    }
+    ?>
+					</td>
+					<td data-label="<?php 
+    esc_attr_e( 'Updates from Google', 'wpgsi' );
+    ?>">
+						<?php 
+    echo esc_html( ( isset( $this->syncFrequency[$frequency] ) ? $this->syncFrequency[$frequency] : $this->syncFrequency['manually'] ) );
+    ?>
+						<?php 
+    if ( $lastSync !== '' ) {
+        ?>
+							<br><span class="description"><?php 
+        esc_html_e( 'Last update:', 'wpgsi' );
+        ?> <?php 
+        echo esc_html( $lastSync );
+        ?></span>
+						<?php 
+    }
+    ?>
+					</td>
+					<td class="wpgsi-list-shortcode" data-label="<?php 
+    esc_attr_e( 'Shortcode', 'wpgsi' );
+    ?>"><code>[wpgsi id="<?php 
+    echo $showID;
+    ?>"]</code> <?php 
+    echo $this->common->wpgsi_copy_button();
+    ?></td>
+					<td data-label="<?php 
+    esc_attr_e( 'Show on site', 'wpgsi' );
+    ?>">
+						<span class="wpgsi-switch-wrap">
+							<a class="wpgsi-switch" role="switch" aria-checked="<?php 
+    echo ( $isOn ? 'true' : 'false' );
+    ?>" aria-label="<?php 
+    echo esc_attr( sprintf( __( 'Show %s on the site', 'wpgsi' ), $name ) );
+    ?>" href="<?php 
+    echo esc_url( $statusUrl );
+    ?>"></a>
+							<span><?php 
+    echo ( $isOn ? esc_html__( 'On', 'wpgsi' ) : esc_html__( 'Off', 'wpgsi' ) );
+    ?></span>
+						</span>
+					</td>
+				</tr>
+			<?php 
+}
 ?>
-        </p>
-    </div>
+		</tbody>
+	</table>
+	<p class="description">
+		<?php 
+esc_html_e( 'You can also use the "Google Sheet Table" block or the Elementor widget.', 'wpgsi' );
+?>
+		<?php 
+?>
+	</p>
 </div>

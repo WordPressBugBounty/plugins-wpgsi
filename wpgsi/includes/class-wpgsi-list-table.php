@@ -1,13 +1,12 @@
 <?php
 
 /**
- * Define the internationalization functionality.
- * Loads and defines the internationalization files for this plugin
+ * The list of integrations (wp-admin > Spreadsheet Integrations).
  *
  * @since      1.0.0
  * @package    Wpgsi
  * @subpackage Wpgsi/includes
- * @author     javmah <jaedmah@gmail.com>
+ * @author     javmah
  */
 if ( !class_exists( 'WP_List_Table' ) ) {
     require_once ABSPATH . 'wp-admin/includes/class-wp-list-table.php';
@@ -15,353 +14,263 @@ if ( !class_exists( 'WP_List_Table' ) ) {
 // Plugin class.
 class Wpgsi_List_Table extends WP_List_Table {
     /**
-     * Common methods used in the all the classes 
+     * Rows per page.
+     * @since    3.9.0
+     */
+    const PER_PAGE = 20;
+
+    /**
+     * Fields of every event: event ID => array(field => title).
      * @since    3.5.0
-     * @var      object    $version    The current version of this plugin.
      */
     public $eventsAndTitles;
 
     /**
-     * Common methods used in the all the classes 
+     * Common methods used in the all the classes
      * @since    3.7.0
-     * @var      object    $version    The current version of this plugin.
      */
     public $common;
+
+    /**
+     * Names of the events: event ID => name.
+     * @since    3.9.0
+     */
+    public $events;
+
+    /**
+     * How many integrations the bulk action deleted in this request.
+     * @since    3.9.0
+     */
+    public $deleted = 0;
 
     /**
      * Construct function
      * Set default settings.
      */
-    function __construct( $eventsAndTitles, $common ) {
-        global $status, $page;
-        # Settings the value
-        $this->eventsAndTitles = $eventsAndTitles;
-        # Settings the value
+    function __construct( $eventsAndTitles, $common, $events = array() ) {
+        $this->eventsAndTitles = ( is_array( $eventsAndTitles ) ? $eventsAndTitles : array() );
         $this->common = $common;
-        #Set parent defaults
+        $this->events = ( is_array( $events ) ? $events : array() );
         parent::__construct( array(
             'ajax'     => FALSE,
-            'singular' => 'user',
-            'plural'   => 'users',
+            'singular' => 'integration',
+            'plural'   => 'integrations',
         ) );
-    }
-
-    /**
-     * Renders the columns.
-     * @since 1.0.0
-     */
-    public function column_default( $item, $column_name ) {
-        $post_excerpt = unserialize( $item->post_excerpt );
-        $post_content = '';
-        switch ( $column_name ) {
-            case 'id':
-                $value = $item->ID;
-                break;
-            case 'IntegrationTitle':
-                $value = $item->post_title;
-                break;
-            case 'DataSource':
-                $value = $post_excerpt->Data_source;
-                break;
-            case 'worksheetName':
-                $value = $post_excerpt->Worksheet;
-                break;
-            case 'WorksheetID':
-                $value = $post_excerpt->Worksheet;
-                break;
-            case 'spreadsheetName':
-                $value = $post_excerpt->Spreadsheet;
-                break;
-            case 'SpreadsheetID':
-                $value = '';
-                break;
-            case 'remoteTitles':
-                $value = $post_excerpt->Worksheet;
-                break;
-            case 'relations':
-                $value = $post_excerpt->Worksheet;
-                break;
-            case 'status':
-                $value = $item->post_status;
-                break;
-            default:
-                $value = '--';
-        }
     }
 
     /**
      * Retrieve the table columns.
      * @since 1.0.0
-     * @return array $columns Array of all the list table columns.
      */
     public function get_columns() {
-        $columns = array(
+        return array(
             'cb'               => '<input type="checkbox" />',
-            'IntegrationTitle' => esc_html__( 'Title', 'wpgsi' ),
-            'DataSource'       => esc_html__( 'Data Source', 'wpgsi' ),
-            'Worksheet'        => esc_html__( 'Worksheet', 'wpgsi' ),
-            'Spreadsheet'      => esc_html__( 'Spreadsheet', 'wpgsi' ),
-            'Relations'        => esc_html__( 'ID : Column Title ⯈ Relations', 'wpgsi' ),
-            'status'           => esc_html__( 'Status', 'wpgsi' ),
+            'IntegrationTitle' => esc_html__( 'Integration', 'wpgsi' ),
+            'event'            => esc_html__( 'When this happens', 'wpgsi' ),
+            'sheet'            => esc_html__( 'Add a row to', 'wpgsi' ),
+            'columns'          => esc_html__( 'Columns', 'wpgsi' ),
+            'last'             => esc_html__( 'Last send', 'wpgsi' ),
+            'status'           => esc_html__( 'Sending', 'wpgsi' ),
+            'remote'           => esc_html__( 'Update from sheet', 'wpgsi' ),
         );
-        return $columns;
+    }
+
+    public function get_sortable_columns() {
+        return array(
+            'IntegrationTitle' => array('title', FALSE),
+        );
+    }
+
+    /**
+     * The saved settings of an integration, as an array (empty when the JSON is damaged).
+     * @since 3.9.0
+     */
+    private function settings( $item ) {
+        $settings = json_decode( $item->post_excerpt, TRUE );
+        return ( is_array( $settings ) ? $settings : array() );
+    }
+
+    private function none() {
+        return "<span aria-hidden='true'>—</span>";
+    }
+
+    public function column_default( $item, $column_name ) {
+        return $this->none();
     }
 
     # Render the checkbox column.
     public function column_cb( $item ) {
-        return '<input type="checkbox" name="id[]" value="' . absint( $item->ID ) . '" />';
+        return '<input type="checkbox" name="id[]" value="' . absint( $item->ID ) . '" aria-label="' . esc_attr( sprintf( __( 'Select %s', 'wpgsi' ), $item->post_title ) ) . '" />';
     }
 
-    public function column_DataSource( $item ) {
-        # Json decoding post excerpt || Excerpt are integration settings
-        $post_excerpt = @json_decode( $item->post_excerpt, true );
-        # check and Balance
-        if ( is_array( $post_excerpt ) and isset( $post_excerpt['DataSource'] ) ) {
-            # getting the Platform
-            $IntegrationPlatform = get_post_meta( $item->ID, "IntegrationPlatform", TRUE );
-            # out putting the data
-            if ( $IntegrationPlatform ) {
-                return $IntegrationPlatform . "<br><br>" . esc_attr( $post_excerpt['DataSource'] );
-            } else {
-                return esc_attr( $post_excerpt['DataSource'] );
+    # What starts the integration
+    public function column_event( $item ) {
+        $settings = $this->settings( $item );
+        $id = ( isset( $settings['DataSourceID'] ) ? $settings['DataSourceID'] : '' );
+        if ( isset( $this->events[$id] ) ) {
+            return esc_html( $this->events[$id] );
+        }
+        $name = ( empty( $settings['DataSource'] ) ? __( 'Not set', 'wpgsi' ) : $settings['DataSource'] );
+        return esc_html( $name ) . "<br><span class='wpgsi-list-problem'>" . esc_html__( 'This event is not available now. Is its plugin still active?', 'wpgsi' ) . "</span>";
+    }
+
+    # Spreadsheet and tab, with a link to it
+    public function column_sheet( $item ) {
+        $settings = $this->settings( $item );
+        if ( empty( $settings['SpreadsheetID'] ) or empty( $settings['Spreadsheet'] ) or !isset( $settings['Worksheet'], $settings['WorksheetID'] ) ) {
+            return "<span class='wpgsi-list-problem'>" . esc_html__( 'No spreadsheet. Edit this integration and choose one.', 'wpgsi' ) . "</span>";
+        }
+        $url = 'https://docs.google.com/spreadsheets/d/' . rawurlencode( $settings['SpreadsheetID'] ) . '/edit#gid=' . rawurlencode( $settings['WorksheetID'] );
+        return "<a href='" . esc_url( $url ) . "' target='_blank' rel='noopener noreferrer'>" . esc_html( $settings['Spreadsheet'] ) . "<span class='screen-reader-text'> " . esc_html__( '(opens in a new tab)', 'wpgsi' ) . "</span></a><br><span class='description'>" . esc_html( sprintf( __( 'Tab: %s', 'wpgsi' ), $settings['Worksheet'] ) ) . "</span>";
+    }
+
+    # Column title: the fields that go in it
+    public function column_columns( $item ) {
+        $content = json_decode( $item->post_content, TRUE );
+        if ( !is_array( $content ) or !isset( $content[1] ) or !is_array( $content[1] ) ) {
+            return "<span class='wpgsi-list-problem'>" . esc_html__( 'The columns are damaged. Edit this integration, check it and save it again.', 'wpgsi' ) . "</span>";
+        }
+        $settings = $this->settings( $item );
+        $fields = ( isset( $settings['DataSourceID'], $this->eventsAndTitles[$settings['DataSourceID']] ) ? $this->eventsAndTitles[$settings['DataSourceID']] : array() );
+        $lines = array();
+        foreach ( $content[1] as $column => $value ) {
+            if ( !is_string( $value ) or $value === '' ) {
+                continue;
             }
-        } else {
-            _e( "Not Set !", "wpgsi" );
-            # keeping error log
-            $this->common->wpgsi_log(
-                get_class( $this ),
-                __METHOD__,
-                "100",
-                "ERROR: post_excerpt is not array or  DataSource is empty."
-            );
+            # Titles are saved with quotes as HTML entities
+            $title = ( isset( $content[0][$column] ) ? trim( html_entity_decode( (string) $content[0][$column], ENT_QUOTES, 'UTF-8' ) ) : '' );
+            $lines[] = "<div class='wpgsi-list-line'><b>" . esc_html( ( $title === '' ? $column : $title ) ) . "</b>: " . $this->cell_html( $value, $fields ) . "</div>";
         }
+        if ( !$lines ) {
+            return $this->none();
+        }
+        if ( count( $lines ) <= 4 ) {
+            return implode( '', $lines );
+        }
+        return implode( '', array_slice( $lines, 0, 3 ) ) . "<details><summary>" . esc_html( sprintf( __( '%d more', 'wpgsi' ), count( $lines ) - 3 ) ) . "</summary>" . implode( '', array_slice( $lines, 3 ) ) . "</details>";
     }
 
-    public function column_Worksheet( $item ) {
-        # json decoding post excerpt
-        $post_excerpt = @json_decode( $item->post_excerpt, true );
-        # check and Balance
-        if ( is_array( $post_excerpt ) and isset( $post_excerpt['Worksheet'], $post_excerpt['WorksheetID'] ) ) {
-            return esc_attr( $post_excerpt['Worksheet'] ) . "<br><br><i>" . esc_attr( $post_excerpt['WorksheetID'] ) . "</i>";
-        } else {
-            _e( "Not Set !", "wpgsi" );
-            # keeping the log
-            $this->common->wpgsi_log(
-                get_class( $this ),
-                __METHOD__,
-                "101",
-                "ERROR: post_excerpt is not array or  Worksheet or WorksheetID is not set!"
-            );
+    /**
+     * One cell of an integration as safe HTML: {{field}} becomes the name of the field, everything else is escaped text.
+     * @since 3.9.0
+     */
+    private function cell_html( $value, $fields ) {
+        $html = array();
+        $tokens = array();
+        foreach ( $fields as $field => $title ) {
+            $tokens['{{' . $field . '}}'] = "\x02" . count( $html ) . "\x03";
+            $html[] = "<code>" . esc_html( trim( (string) $title ) ) . "</code>";
         }
+        $text = Wpgsi_Rules::replace_placeholders( $value, $tokens, function ( $field ) use($tokens) {
+            return ( isset( $tokens['{{' . $field . '}}'] ) ? $tokens['{{' . $field . '}}'] : NULL );
+        } );
+        return preg_replace_callback( "/\x02(\\d+)\x03/", function ( $found ) use($html) {
+            return ( isset( $html[(int) $found[1]] ) ? $html[(int) $found[1]] : '' );
+        }, esc_html( $text ) );
     }
 
-    public function column_Spreadsheet( $item ) {
-        # JSON decoding Post excerpt
-        $post_excerpt = @json_decode( $item->post_excerpt, true );
-        # check and Balance
-        if ( is_array( $post_excerpt ) and isset( $post_excerpt['Spreadsheet'], $post_excerpt['SpreadsheetID'] ) ) {
-            return esc_attr( $post_excerpt['Spreadsheet'] ) . "<br><br><i>" . esc_attr( $post_excerpt['SpreadsheetID'] ) . "</i>";
-        } else {
-            _e( "Not Set !", "wpgsi" );
-            # keeping the log
-            $this->common->wpgsi_log(
-                get_class( $this ),
-                __METHOD__,
-                "102",
-                "ERROR: post_excerpt is not array or Spreadsheet or SpreadsheetID is not set!"
-            );
+    # What Google said the last time
+    public function column_last( $item ) {
+        $last = get_post_meta( $item->ID, 'wpgsi_last_result', TRUE );
+        if ( !is_array( $last ) or empty( $last['time'] ) ) {
+            return "<span class='description'>" . esc_html__( 'Nothing sent yet', 'wpgsi' ) . "</span>";
         }
+        $time = sprintf( __( '%s ago', 'wpgsi' ), human_time_diff( strtotime( $last['time'] ), current_time( 'timestamp' ) ) );
+        if ( !empty( $last['ok'] ) ) {
+            return "<span class='wpgsi-list-ok'>" . esc_html__( 'Sent', 'wpgsi' ) . "</span><br><span class='description' title='" . esc_attr( $last['time'] ) . "'>" . esc_html( $time ) . "</span>";
+        }
+        $log = admin_url( 'admin.php?page=wpgsi-settings&action=log&status=error&integration=' . absint( $item->ID ) );
+        return "<span class='wpgsi-list-problem'>" . esc_html__( 'Failed', 'wpgsi' ) . "</span> <a href='" . esc_url( $log ) . "'>" . esc_html__( 'See why', 'wpgsi' ) . "</a><br><span class='description' title='" . esc_attr( $last['time'] ) . "'>" . esc_html( $time ) . "</span>";
     }
 
-    # .........................................................................
-    # Working Here || Need To Change || Remove Empty Value array_filter()
-    # Relations Output from DB
-    # .........................................................................
-    public function column_Relations( $item ) {
-        $string = "";
-        $DataSource = json_decode( $item->post_excerpt, true )['DataSourceID'];
-        $ColumnTitles = json_decode( $item->post_content, true )[0];
-        # ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-        # Keep the Error in the Log
-        # Checking is Custom post_content data is Valid JSON AND didn't edited if edited and not valid return an empty array;
-        $postContent = @json_decode( $item->post_content, true );
-        # empty check
-        if ( is_array( $postContent ) and $postContent ) {
-            $Relations = array_filter( $postContent[1] );
-        } else {
-            # Creating error log string
-            $string = "<b>ERROR: invalid JSON string. Please delete this integration & create new one.</b>";
-            # keeping error log
-            $this->common->wpgsi_log(
-                get_class( $this ),
-                __METHOD__,
-                "103",
-                "ERROR: invalid JSON string. Please delete this integration & create new one."
-            );
-            # set relation array empty
-            $Relations = array();
-        }
-        $data = array();
-        $eventsAndTitlesBracket = array();
-        # Change The key to Bracketed
-        if ( isset( $this->eventsAndTitles[$DataSource] ) ) {
-            foreach ( $this->eventsAndTitles[$DataSource] as $key => $value ) {
-                $eventsAndTitlesBracket["{{" . $key . "}}"] = "<code><b>" . esc_attr( $value ) . "</b></code>";
-            }
-        }
-        # {{field|format}}: field title plus the format, like "Display name|upper"
-        $eventTitles = ( isset( $this->eventsAndTitles[$DataSource] ) ? $this->eventsAndTitles[$DataSource] : array() );
-        $formatted = function ( $field, $formats ) use($eventTitles) {
-            return ( isset( $eventTitles[$field] ) ? "<code><b>" . esc_attr( $eventTitles[$field] ) . "</b>|" . esc_html( implode( '|', $formats ) ) . "</code>" : NULL );
-        };
-        # replace the placeholder ;++
-        $countRelations = count( $Relations );
-        $i = 0;
-        foreach ( $Relations as $key => $value ) {
-            $i++;
-            if ( $i == $countRelations ) {
-                $string .= $key . " : " . esc_attr( $ColumnTitles[$key] ) . " ⯈ " . Wpgsi_Rules::replace_placeholders( $value, $eventsAndTitlesBracket, $formatted );
-            } else {
-                $string .= $key . " : " . esc_attr( $ColumnTitles[$key] ) . " ⯈ " . Wpgsi_Rules::replace_placeholders( $value, $eventsAndTitlesBracket, $formatted ) . "<br>";
-            }
-        }
-        # return relation strings to the relation column
-        return $string;
+    /**
+     * An on / off switch with its state in words next to it.
+     * @since 3.9.0
+     */
+    private function on_off(
+        $action,
+        $id,
+        $on,
+        $label
+    ) {
+        return "<span class='wpgsi-switch-wrap'><button type='button' class='wpgsi-switch' role='switch' aria-checked='" . (( $on ? 'true' : 'false' )) . "' data-wpgsi='" . esc_attr( $action ) . "' data-id='" . absint( $id ) . "' aria-label='" . esc_attr( $label ) . "'></button><span>" . (( $on ? esc_html__( 'On', 'wpgsi' ) : esc_html__( 'Off', 'wpgsi' ) )) . "</span></span>";
     }
 
-    # .........................................................................
-    # Need some Update to this Place
-    # .........................................................................
     public function column_status( $item ) {
-        # if id and post_status is not set
-        if ( !isset( $item->ID, $item->post_status ) ) {
-            $this->common->wpgsi_log(
-                get_class( $this ),
-                __METHOD__,
-                "104",
-                "ERROR: ID  or Post status is not Set."
-            );
-        }
-        # getting data source id
-        $DataSourceID = json_decode( $item->post_excerpt, true )['DataSourceID'];
-        # if is set get the eventsAndTitles or set it as false
-        if ( isset( $this->eventsAndTitles[$DataSourceID] ) and is_array( $this->eventsAndTitles[$DataSourceID] ) ) {
-            $eventsAndTitles = base64_encode( json_encode( $this->eventsAndTitles[$DataSourceID] ) );
-        } else {
-            $eventsAndTitles = 'false';
-        }
-        # Integration status
-        if ( isset( $item->post_status ) and $item->post_status == 'publish' ) {
-            $actions = "<br><span onclick='wpgsiChangeIntegrationStatus(" . esc_html( $item->ID ) . ")' title='enable or disable the integrations'> <input type='checkbox' name='status' checked=checked > </span>";
-        } else {
-            $actions = "<br><span onclick='wpgsiChangeIntegrationStatus(" . esc_html( $item->ID ) . ")' title='enable or disable the integrations'> <input type='checkbox' name='status' > </span>";
-        }
-        # Creating Sheet Column Title
-        $actions .= "<br><br><span onclick='wpgsiCreateSheetColumnTitles(" . esc_html( $item->ID ) . ",\"" . $eventsAndTitles . "\")' title='Test Fire ! Please check your Google Spreadsheet for effects'><span class='dashicons dashicons-controls-repeat'></span></span>";
-        # getting Data source ID
-        $DataSourceID = @json_decode( $item->post_excerpt, true )['DataSourceID'];
-        # check and Balance
-        if ( !$DataSourceID ) {
-            $this->common->wpgsi_log(
-                get_class( $this ),
-                __METHOD__,
-                "105",
-                "ERROR: DataSourceID is empty."
-            );
-        }
-        # Integration Platform check
-        $IntegrationPlatform = get_post_meta( $item->ID, "IntegrationPlatform", TRUE );
-        # if empty show message
-        if ( empty( $IntegrationPlatform ) ) {
-            echo "<br> <span style='color: red;'>ERROR: Integration platform is not set, Open this on Edit and save it again.</span> <br>";
-            $this->common->wpgsi_log(
-                get_class( $this ),
-                __METHOD__,
-                "105",
-                "ERROR: There is no Integration Platform saved. Please Open the Integration and re-save it again."
-            );
-        }
-        # display update code if Platform is supported.
-        if ( $IntegrationPlatform and in_array( $IntegrationPlatform, array(
+        return $this->on_off(
+            'status',
+            $item->ID,
+            $item->post_status === 'publish',
+            sprintf( __( 'Send data for %s', 'wpgsi' ), $item->post_title )
+        );
+    }
+
+    # Changes in the sheet update the site (only for items the plugin can update)
+    public function column_remote( $item ) {
+        $platform = get_post_meta( $item->ID, 'IntegrationPlatform', TRUE );
+        if ( !in_array( $platform, array(
             'wpPost',
             'wcProduct',
             'wcOrder',
             'wpUser',
             'customPostType',
             'database'
-        ) ) ) {
-            # Enable and Disable Remote Sheet  remoteUpdate
-            if ( get_post_meta( $item->ID, "remoteUpdateStatus", TRUE ) ) {
-                $actions .= "<br><br><span onclick='wpgsiChangeRemoteUpdateStatus(" . esc_html( $item->ID ) . ")' title='Enable or Disable Update from the Google Sheet' > <input type='checkbox' name='remoteUpdate' checked=checked > </span>";
-            } else {
-                $actions .= "<br><br><span onclick='wpgsiChangeRemoteUpdateStatus(" . esc_html( $item->ID ) . ")' title='Enable or Disable Update from the Google Sheet' > <input type='checkbox' name='remoteUpdate' > </span>";
-            }
-            # Remote Update help;
-            $actions .= "<br><br><span title='Update from remote Google Sheet Help & code for this Integration.' onclick='window.location=\"admin.php?page=wpgsi&action=remoteUpdate&id=" . esc_html( $item->ID ) . " \"'  class='a_remoteUpdate_checkbox'> <span class='dashicons dashicons-database-import'></span> </span>";
+        ), TRUE ) ) {
+            return "<span class='description'>" . esc_html__( 'Not possible for this event', 'wpgsi' ) . "</span>";
         }
-        # return the icons and text
-        return $actions;
+        $setUp = admin_url( 'admin.php?page=wpgsi&action=remoteUpdate&id=' . absint( $item->ID ) );
+        return $this->on_off(
+            'remote',
+            $item->ID,
+            (bool) get_post_meta( $item->ID, 'remoteUpdateStatus', TRUE ),
+            sprintf( __( 'Update the site from the sheet of %s', 'wpgsi' ), $item->post_title )
+        ) . "<br><a href='" . esc_url( $setUp ) . "'>" . esc_html__( 'Set up', 'wpgsi' ) . "</a>";
     }
 
-    # .........................................................................
-    # Render the form name column with action links.
-    # .........................................................................
+    # Title with the actions
     public function column_IntegrationTitle( $item ) {
-        $name = ( !empty( $item->post_title ) ? $item->post_title : '--' );
-        $name = sprintf( '<span><strong>%s</strong></span>', esc_html__( $name ) );
-        # Build all of the row action links.
-        $row_actions = array();
-        # Edit.
-        $row_actions['edit'] = sprintf(
-            '<a href="%s" title="%s">%s</a>',
-            add_query_arg( array(
-                'action' => 'edit',
-                'id'     => $item->ID,
-            ), admin_url( 'admin.php?page=wpgsi' ) ),
-            esc_html__( 'Edit This Relation', 'wpgsi' ),
-            esc_html__( 'Edit', 'wpgsi' )
+        $id = absint( $item->ID );
+        $title = ( $item->post_title !== '' ? $item->post_title : __( '(no name)', 'wpgsi' ) );
+        $edit = admin_url( 'admin.php?page=wpgsi&action=edit&id=' . $id );
+        $link = function ( $attributes, $label ) {
+            return "<a " . $attributes . ">" . esc_html( $label ) . "</a>";
+        };
+        $row_actions = array(
+            'edit' => $link( "href='" . esc_url( $edit ) . "'", __( 'Edit', 'wpgsi' ) ),
+            'test' => $link( "href='#' role='button' data-wpgsi='test' data-id='" . $id . "' title='" . esc_attr__( 'Sends one row of example data to the sheet', 'wpgsi' ) . "'", __( 'Send test row', 'wpgsi' ) ),
         );
-        # Delete.
-        $row_actions['delete'] = sprintf(
-            '<a href="%s" class="relation-delete" title="%s">%s</a>',
-            wp_nonce_url( add_query_arg( array(
-                'action' => 'delete',
-                'id'     => $item->ID,
-            ), admin_url( 'admin.php?page=wpgsi' ) ), 'wpgsi_delete_relation_nonce' ),
-            esc_html__( 'Delete this relation', 'wpgsi' ),
-            esc_html__( 'Delete', 'wpgsi' )
-        );
-        # Send test row.
-        $row_actions['test'] = sprintf(
-            '<a href="#" onclick="wpgsiSendTestRow(%d, this); return false;" title="%s">%s</a>',
-            absint( $item->ID ),
-            esc_attr__( 'Send a row of sample data to the Google Sheet', 'wpgsi' ),
-            esc_html__( 'Send test row', 'wpgsi' )
-        );
-        # Duplicate.
-        $row_actions['duplicate'] = sprintf(
-            '<a href="%s" title="%s">%s</a>',
-            esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=wpgsi_duplicate&id=' . absint( $item->ID ) ), 'wpgsi_duplicate_' . absint( $item->ID ) ) ),
-            esc_attr__( 'Copy this integration', 'wpgsi' ),
-            esc_html__( 'Duplicate', 'wpgsi' )
-        );
-        # Build the row action links and return the value.
-        return $name . $this->row_actions( apply_filters( 'fts_relation_row_actions', $row_actions, $item ) );
+        # Titles row: only the titles of the fields this integration uses
+        $settings = $this->settings( $item );
+        if ( isset( $settings['DataSourceID'], $this->eventsAndTitles[$settings['DataSourceID']] ) ) {
+            $titles = array();
+            foreach ( $this->eventsAndTitles[$settings['DataSourceID']] as $field => $name ) {
+                if ( strpos( $item->post_content, '{{' . $field ) !== FALSE ) {
+                    $titles[$field] = $name;
+                }
+            }
+            if ( $titles ) {
+                $row_actions['titles'] = $link( "href='#' role='button' data-wpgsi='titles' data-id='" . $id . "' data-titles='" . esc_attr( base64_encode( json_encode( $titles ) ) ) . "' title='" . esc_attr__( 'Writes the names of the fields as a new row in the sheet', 'wpgsi' ) . "'", __( 'Add titles row', 'wpgsi' ) );
+            }
+        }
+        $row_actions['duplicate'] = $link( "href='" . esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=wpgsi_duplicate&id=' . $id ), 'wpgsi_duplicate_' . $id ) ) . "' title='" . esc_attr__( 'Makes a copy that is switched off', 'wpgsi' ) . "'", __( 'Duplicate', 'wpgsi' ) );
+        $row_actions['delete'] = $link( "href='" . esc_url( wp_nonce_url( admin_url( 'admin.php?page=wpgsi&action=delete&id=' . $id ), 'wpgsi_delete_relation_nonce' ) ) . "' data-wpgsi='delete' data-id='" . $id . "' data-title='" . esc_attr( $title ) . "'", __( 'Delete', 'wpgsi' ) );
+        # Here and not next to the switch: that column is too narrow for a sentence
+        $problem = '';
+        if ( !get_post_meta( $id, 'IntegrationPlatform', TRUE ) ) {
+            $problem = "<br><span class='wpgsi-list-problem'>" . esc_html__( 'Some settings are missing. Edit this integration and save it again.', 'wpgsi' ) . "</span>";
+        }
+        # Always visible: actions that only appear under the mouse are easy to miss
+        return "<strong><a class='row-title' href='" . esc_url( $edit ) . "'>" . esc_html( $title ) . "</a></strong>" . $problem . $this->row_actions( apply_filters( 'fts_relation_row_actions', $row_actions, $item ), TRUE );
     }
 
-    # .........................................................................
     # Define bulk actions available for our table listing.
-    # .........................................................................
     public function get_bulk_actions() {
-        $actions = array(
+        return array(
             'delete' => esc_html__( 'Delete', 'wpgsi' ),
         );
-        return $actions;
     }
 
-    # .........................................................................
-    # Process the bulk actions. # This Function Should be Remove || Use wpgsi_delete_connection function in wpgsi admin class
-    # .........................................................................
+    # Process the bulk actions.
     public function process_bulk_actions() {
         # getting the ids
         $ids = ( isset( $_GET['id'] ) ? array_map( 'absint', (array) $_GET['id'] ) : array() );
@@ -370,235 +279,52 @@ class Wpgsi_List_Table extends WP_List_Table {
             # Loop the Ids, only integration posts can be deleted here
             foreach ( $ids as $id ) {
                 # WordPress stores post types in lowercase (wpgsiintegration)
-                if ( strtolower( (string) get_post_type( $id ) ) === 'wpgsiintegration' ) {
-                    wp_delete_post( $id );
+                if ( strtolower( (string) get_post_type( $id ) ) === 'wpgsiintegration' and wp_delete_post( $id ) ) {
+                    $this->deleted++;
+                    $this->common->wpgsi_log(
+                        get_class( $this ),
+                        __METHOD__,
+                        "200",
+                        "SUCCESS: Integration Deleted Successfully. ID " . $id
+                    );
                 }
             }
-            # Caching the integrations
-            $integrations = $this->common->wpgsi_getIntegrations();
-            if ( $integrations[0] ) {
-                # setting or updating the transient;
-                set_transient( 'wpgsi_integrations', $integrations[1] );
-            }
+            $this->common->wpgsi_refresh_integrations();
         }
     }
 
-    # .........................................................................
-    # Message to be displayed when there are no relations.
-    # .........................................................................
+    # Message to be displayed when there are no integrations.
     public function no_items() {
-        printf( wp_kses( __( 'Whoops, you haven\'t created a relation yet. Want to <a href="%s">give it a go</a>?', 'wpgsi' ), array(
-            'a' => array(
-                'href' => array(),
-            ),
-        ) ), admin_url( 'admin.php?page=wpgsi&action=new' ) );
+        echo esc_html__( 'No integrations yet. An integration adds a row to a Google Sheet when something happens on your site, like a new order.', 'wpgsi' ) . " <a href='" . esc_url( admin_url( 'admin.php?page=wpgsi&action=new' ) ) . "'>" . esc_html__( 'Add your first integration', 'wpgsi' ) . "</a>";
     }
 
-    # .........................................................................
-    # Sortable settings.
-    # .........................................................................
-    public function get_sortable_columns() {
-        return array(
-            'IntegrationTitle'        => array('IntegrationTitle', TRUE),
-            'data_source'             => array('data_source', TRUE),
-            'spreadsheetsAndProvider' => array('spreadsheetsAndProvider', TRUE),
-        );
-    }
-
-    # .........................................................................
-    # Fetching Data from Database
-    # .........................................................................
-    public function fetch_table_data() {
-        return get_posts( array(
-            'post_type'      => 'wpgsiIntegration',
-            'post_status'    => 'any',
-            'posts_per_page' => -1,
-        ) );
-    }
-
-    # Query, filter data, handle sorting, pagination, and any other data-manipulation required prior to rendering
+    # Query, sorting and paging
     public function prepare_items() {
-        # Process bulk actions if found.
         $this->process_bulk_actions();
-        # Defining Values
-        $per_page = 20;
-        $count = $this->count();
-        $columns = $this->get_columns();
-        $hidden = array();
-        $sortable = $this->get_sortable_columns();
-        $this->_column_headers = array($columns, $hidden, $sortable);
-        $table_data = $this->fetch_table_data();
-        $this->items = $table_data;
-        $this->admin_header();
-        $this->set_pagination_args( array(
-            'total_items' => $count,
-            'per_page'    => $per_page,
-            'total_pages' => ceil( $count / $per_page ),
-        ) );
-    }
-
-    # .........................................................................
-    # Count Items for Pagination
-    # .........................................................................
-    public function count() {
-        $wpgsi_posts = get_posts( array(
+        $this->_column_headers = array(
+            $this->get_columns(),
+            array(),
+            $this->get_sortable_columns(),
+            'IntegrationTitle'
+        );
+        $byTitle = (isset( $_GET['orderby'] ) and $_GET['orderby'] === 'title');
+        $query = new WP_Query(array(
             'post_type'      => 'wpgsiIntegration',
             'post_status'    => 'any',
-            'posts_per_page' => -1,
+            'posts_per_page' => self::PER_PAGE,
+            'paged'          => $this->get_pagenum(),
+            'orderby'        => ( $byTitle ? array(
+                'title' => ( (isset( $_GET['order'] ) and $_GET['order'] === 'desc') ? 'DESC' : 'ASC' ),
+                'ID'    => 'ASC',
+            ) : array(
+                'ID' => 'DESC',
+            ) ),
+        ));
+        $this->items = $query->posts;
+        $this->set_pagination_args( array(
+            'total_items' => (int) $query->found_posts,
+            'per_page'    => self::PER_PAGE,
         ) );
-        return count( $wpgsi_posts );
-    }
-
-    /**
-     * Check this Function! may be useless 
-     * @since      3.4.0
-     * @return     array   	 This Function Will return an array 
-     */
-    public function admin_header() {
-        $page = ( isset( $_GET['page'] ) ? esc_attr( $_GET['page'] ) : false );
-        # if another page redirect user;
-        if ( 'wpgsi' != $page ) {
-            return;
-        }
-        # Table style setting
-        echo '<style type="text/css">';
-        echo '.wp-list-table .column-id { width: 10%; }';
-        echo '.wp-list-table .column-IntegrationTitle { width: 10%; }';
-        echo '.wp-list-table .column-DataSource { width: 15%; }';
-        echo '.wp-list-table .column-Worksheet { width: 15%; }';
-        echo '.wp-list-table .column-Spreadsheet { width: 20%; }';
-        echo '.wp-list-table .column-Relations { width: 25%; }';
-        echo '.wp-list-table .column-status { width: 5%; }';
-        echo '</style>';
-        ?>
-        <script>
-            //  Send a row of sample data and show what Google said
-            function wpgsiSendTestRow(integrationID, link){
-                var label = link.innerText;
-                link.innerText = "<?php 
-        echo esc_js( __( 'Sending…', 'wpgsi' ) );
-        ?>";
-                var data = {
-                    "action"        : 'wpgsi_sendTestRow',
-                    "integrationID" : integrationID,
-                    "wpgsi_nonce"   : "<?php 
-        echo wp_create_nonce( 'wpgsi_ajax_nonce' );
-        ?>"
-                };
-                fetch("<?php 
-        echo admin_url( 'admin-ajax.php' );
-        ?>", {
-                    method: 'post',
-                    headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
-                    body: new URLSearchParams(data).toString()
-                }).then(function(response){
-                    return response.json();
-                }).then(function(response){
-                    link.innerText = label;
-                    alert((response[0] ? "✔ " : "✖ ") + response[1]);
-                }).catch(function(){
-                    link.innerText = label;
-                    alert("<?php 
-        echo esc_js( __( 'Request failed. Please try again.', 'wpgsi' ) );
-        ?>");
-                });
-            }
-            //  For enable or disable
-            function wpgsiChangeIntegrationStatus(integrationID){
-                if( typeof integrationID === 'number' ){
-                    console.log("AJAX request init for integration status change.");
-                    // AJAX Data 
-                    var data = {
-                        "action" 	    : 'wpgsi_changeIntegrationStatus',
-                        "integrationID" : integrationID,
-                        "wpgsi_nonce"   : "<?php 
-        echo wp_create_nonce( 'wpgsi_ajax_nonce' );
-        ?>"
-                    };
-                    // Request Object 
-                    let request = new XMLHttpRequest();
-                    request.onreadystatechange = function(){
-                        if(request.readyState == XMLHttpRequest.DONE){
-                            // Response data
-                            console.log(request.responseText);
-                        }
-                    }
-                    var ajaxURL = "<?php 
-        echo admin_url( 'admin-ajax.php' );
-        ?>";
-                    // Opening request and Initiating the request 
-                    request.open('POST', ajaxURL, true);
-                    request.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded; charset=UTF-8');
-                    request.send(new URLSearchParams(data).toString());
-                } else {
-                    alert("ERROR : integrationID is not a number. " + integrationID );
-                }
-            }
-            //  For creating google sheet column title 
-            function wpgsiCreateSheetColumnTitles(integrationID, eventsAndTitles){
-                if( typeof integrationID === 'number' ){
-                    console.log("AJAX request init for for create sheet ColumnTitles");
-                    // AJAX Data 
-                    var data = {
-                        "action" 	      : 'wpgsi_createSheetColumnTitles',
-                        "integrationID"   : integrationID,
-                        "eventsAndTitles" : eventsAndTitles,
-                        "wpgsi_nonce"     : "<?php 
-        echo wp_create_nonce( 'wpgsi_ajax_nonce' );
-        ?>"
-                    };
-                    // Request Object 
-                    let request = new XMLHttpRequest();
-                    request.onreadystatechange = function(){
-                        if(request.readyState == XMLHttpRequest.DONE){
-                            // Response data
-                            console.log(request.responseText);
-                        }
-                    }
-                    var ajaxURL = "<?php 
-        echo admin_url( 'admin-ajax.php' );
-        ?>";
-                    // Opening request and Initiating the request 
-                    request.open('POST', ajaxURL, true);
-                    request.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded; charset=UTF-8');
-                    request.send(new URLSearchParams(data).toString());
-                } else {
-                    alert("ERROR : integrationID is not a number. " + integrationID );
-                }
-            }
-            //  For remote update enable or disable 
-            function wpgsiChangeRemoteUpdateStatus(integrationID){
-                if( typeof integrationID === 'number' ){
-                    console.log("AJAX request init for remote update status change.");
-                    // AJAX Data 
-                    var data = {
-                        "action" 	    : 'wpgsi_changeRemoteUpdateStatus',
-                        "integrationID" : integrationID,
-                        "wpgsi_nonce"   : "<?php 
-        echo wp_create_nonce( 'wpgsi_ajax_nonce' );
-        ?>"
-                    };
-                    // Request Object 
-                    let request = new XMLHttpRequest();
-                    request.onreadystatechange = function(){
-                        if(request.readyState == XMLHttpRequest.DONE){
-                            // Response data
-                            console.log(request.responseText);
-                        }
-                    }
-                    var ajaxURL = "<?php 
-        echo admin_url( 'admin-ajax.php' );
-        ?>";
-                    // Opening request and Initiating the request 
-                    request.open('POST', ajaxURL, true);
-                    request.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded; charset=UTF-8');
-                    request.send(new URLSearchParams(data).toString());
-                } else {
-                    alert("ERROR : integrationID is not a number. " + integrationID );
-                }
-            }
-        </script>
-        <?php 
     }
 
 }

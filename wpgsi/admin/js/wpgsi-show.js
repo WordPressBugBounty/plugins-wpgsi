@@ -1,213 +1,235 @@
-if(document.getElementById("wpgsi-show")){
-    var showApp = new Vue({
-        el: '#wpgsi-show',
+// New / edit sheet table: choose a spreadsheet and tab, see a preview, hide columns.
+// Data and texts come from showData (Wpgsi_Show::wpgsi_show_enqueue_scripts). Search, sort and pages: wpgsi-table-core.js.
+(function(){
+    var element = document.getElementById('wpgsi-show');
+    if(! element || typeof showData === 'undefined'){
+        return;
+    }
+    var core = WpgsiTableCore;
+
+    // Posts to admin-ajax and gives back [ok, data or message]
+    function post(data){
+        data.nonce = showData.nonce;
+        return fetch(showData.wpgsiAJAXurl, {
+            method: 'post',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+            body: new URLSearchParams(data).toString()
+        }).then(function(response){
+            return response.json();
+        }).then(function(response){
+            return Array.isArray(response) ? response : [false, showData.text.failed];
+        }).catch(function(){
+            return [false, showData.text.failed];
+        });
+    }
+
+    function readList(json){
+        var list = null;
+        try {
+            list = JSON.parse(json);
+        } catch(e) {
+            list = null;
+        }
+        return Object.assign({}, list);
+    }
+
+    new Vue({
+        el: element,
         data: {
-            spreadSheetWorkSheets: "",                  // list of worksheet and spreadsheet 
-            googleSheetsDetails: "",                    
-            spreadsheetID:"",                           // selected spreadsheet ID
-            spreadsheetName:"",                         // selected spreadsheet Name
-            worksheetID:"",                             // selected worksheet ID
-            worksheetName:"",                           // selected worksheet name
-            selectedSpreadSheetWorkSheet: "",           // base64 encoded data || this is a Dropdown select value 
-            // 
-            googleSheetDataForTableRender: "",          // just set of data for table view render purpose
-            googleSheetData: "",                        // all the data of the google sheet except first row 
-            googleSheetTitles: "",                      // First row of the google sheet 
-            syncFrequency: "manually",                  // default value
-            // 
-            searchField:"",                             // this is a table search field
-            currentPage: 1,                             // For pagination purpose
-            showNumberOfRows: 25,                       // How many row will show at a time in a table view 
-            ascendingDescendingStatus: "ascending",     // sorting default value
-            disableColumns: [],                          // disableColumns
-            cssClass:'cssClass',
+            spreadsheets: readList(showData.googleSheetsDetails),   // {spreadsheet ID: [name, {tab ID: name} or null when not loaded]}
+            spreadsheetID: showData.saved.spreadsheetID,
+            worksheetID: showData.saved.worksheetID,
+            name: showData.saved.name,
+            syncFrequency: showData.saved.syncFrequency,
+            perPage: showData.saved.showNumberOfRows,
+            hidden: showData.saved.disableColumns.map(Number),      // columns left out on the site, 0 is the first
+            titles: [],
+            rows: [],
+            search: '',
+            sortColumn: -1,
+            sortDir: 'asc',
+            page: 1,
+            loading: false,
+            message: { text: showData.error, error: !! showData.error },
+            text: showData.text
+        },
+        computed: {
+            // The saved spreadsheet and tab stay in the lists when Google does not list them (any more)
+            spreadsheetList: function(){
+                var list = Object.keys(this.spreadsheets).map(function(id){ return { value: id, label: this.spreadsheets[id][0] }; }, this);
+                var saved = showData.saved;
+                if(saved.spreadsheetID && ! this.spreadsheets[saved.spreadsheetID]){
+                    list.push({ value: saved.spreadsheetID, label: saved.spreadsheetName });
+                }
+                return WpgsiFormCore.markSameNames(list, this.text.sameName);
+            },
+            tabs: function(){
+                return (this.spreadsheets[this.spreadsheetID] || [])[1] || {};
+            },
+            tabList: function(){
+                var tabs = this.tabs, saved = showData.saved;
+                var list = Object.keys(tabs).map(function(id){ return { id: id, name: tabs[id] }; });
+                if(saved.worksheetID !== '' && this.spreadsheetID === saved.spreadsheetID && tabs[saved.worksheetID] === undefined){
+                    list.push({ id: saved.worksheetID, name: saved.worksheetName });
+                }
+                return list;
+            },
+            spreadsheetName: function(){
+                var id = this.spreadsheetID;
+                return (this.spreadsheetList.filter(function(item){ return item.value === id; })[0] || { label: '' }).label;
+            },
+            worksheetName: function(){
+                var id = this.worksheetID;
+                return (this.tabList.filter(function(tab){ return tab.id === id; })[0] || { name: '' }).name;
+            },
+            defaultName: function(){
+                return this.worksheetName ? this.spreadsheetName + ' – ' + this.worksheetName : '';
+            },
+            // Google leaves out empty cells at the end, so rows can be longer or shorter than the titles
+            columnCount: function(){
+                return this.rows.reduce(function(most, row){ return Math.max(most, row.length); }, this.titles.length);
+            },
+            pageInfo: function(){
+                return core.paginate(core.sortRows(core.filterRows(this.rows, this.search), this.sortColumn, this.sortDir), this.page, this.perPage);
+            },
+            showing: function(){
+                return this.text.showing.replace('%1$s', this.pageInfo.from).replace('%2$s', this.pageInfo.to).replace('%3$s', this.pageInfo.total);
+            }
         },
         watch: {
-            selectedSpreadSheetWorkSheet(newData, oldData) {
-                //  If new data is empty or null return 0
-                if( newData.length == 0){
-                    return 0;
-                }
-                // newData is a base64 encoded value 
-                let base64decode = JSON.parse(atob(newData));
-                // setting spreadsheet ID
-                this.spreadsheetID = base64decode[0];
-                // setting spreadsheet name
-                this.spreadsheetName = this.googleSheetsDetails[ base64decode[0] ][0];
-                // setting worksheet ID
-                this.worksheetID = base64decode[1];
-                // setting worksheet name
-                this.worksheetName = this.googleSheetsDetails[ base64decode[0] ][1][base64decode[1]];
-                // Emptying the googleSheetDataForTableRender
-                showApp.googleSheetDataForTableRender = "";
-                // Emptying the googleSheetData
-                showApp.googleSheetData = "";
-                // Empty check 
-                if( newData.length ){
-                    showApp.googleSheetDataForTableRender = "";
-                    //  Creating data 
-                    let requestData = {
-                        action: "wpgsi_ajaxWorksheetData",
-                        spreadsheetID: base64decode[0],
-                        worksheetID  : base64decode[1],
-                        worksheetName: this.worksheetName,
-                        nonce: showData.nonce
-                    };
-                    // Initiating AJAX request to the server 
-                    fetch(showData.wpgsiAJAXurl, {
-                        method:"post",
-                        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                        body: new URLSearchParams(requestData).toString(),
-                    }).then(function(response) {
-                        return response.json();
-                    }).then(function(response) {
-                        //  Check and balance 
-                        if(! response[0]){
-                            console.log( response );
-                        } else {
-                            // removing first array of the associative array 
-                            showApp.googleSheetTitles = response[1].shift();
-                            // this is a copy of googleSheetData || this will act as local database 
-                            showApp.googleSheetData = response[1];
-                            // inserting data to the googleSheetData, This will parse the table 
-                            showApp.googleSheetDataForTableRender = response[1].slice(0, showApp.showNumberOfRows);
-                        }
-                        // Deleting the disableColumns
-                        this.disableColumns = ""; 
+            search: function(){ this.page = 1; },
+            perPage: function(){ this.page = 1; }
+        },
+        methods: {
+            say: function(text, error){
+                this.message = { text: text, error: !! error };
+            },
+            clearPreview: function(){
+                this.titles     = [];
+                this.rows       = [];
+                this.search     = '';
+                this.sortColumn = -1;
+                this.page       = 1;
+            },
+            pickSpreadsheet: function(){
+                var self = this;
+                this.worksheetID = '';
+                this.hidden      = [];
+                this.clearPreview();
+                this.say('');
+                this.request++;
+                this.loading = false;
+                if(this.spreadsheetID){
+                    this.loadTabs(function(){
+                        self.worksheetID = (self.tabList[0] || { id: '' }).id;
+                        self.loadRows();
                     });
                 }
             },
-            searchField(newData, oldData){
-                if(newData.length > 0){
-                    let listOfContainingRow = [];
-                    // Sorting the array to check the ting exist or not 
-                    for (let listIndex = 0; listIndex <  showApp.googleSheetData.length; listIndex++) {
-                        // looping the row
-                        for (let rowIndex = 0; rowIndex < showApp.googleSheetData[listIndex].length; rowIndex++) {
-                            // if search item length is grater than 0 && value consists the search item
-                            if(showApp.googleSheetData[listIndex][rowIndex].length > 0  &&  showApp.googleSheetData[listIndex][rowIndex].toString().toLowerCase().includes(newData.toString().toLowerCase())){
-                                // insert the item to the listOfContainingRow
-                                listOfContainingRow.push(showApp.googleSheetData[listIndex]);
-                            }
-                        }
-                    }
-                    // setting the value 
-                    showApp.googleSheetDataForTableRender = listOfContainingRow;
-                } else {
-                    // search item length is less than 0 | so 
-                    showApp.googleSheetDataForTableRender = showApp.googleSheetData.slice( (showApp.currentPage - 1) * showApp.showNumberOfRows, showApp.currentPage * showApp.showNumberOfRows );
-                }
+            pickTab: function(){
+                this.hidden = [];
+                this.loadRows();
             },
-            showNumberOfRows(newData, oldData){
-                showApp.googleSheetDataForTableRender = showApp.googleSheetData.slice(0, newData);
-            }
-        },
-        methods: {
-            sortingTableRowsByColumn(columnID){
-                columnID = parseInt(columnID);
-                // sorting by column
-                showApp.googleSheetData.sort(function(a, b){
-                    let valueA, valueB;   // defining the value 
-                    valueA = a[columnID]; // Where 1 is your index, from your example
-                    valueB = b[columnID];
-                    // If ascending selected then showApp part will work
-                    if( showApp.ascendingDescendingStatus === "ascending" ){
-                        if (valueA < valueB) {
-                            return 1;
-                        } else if (valueA > valueB) {
-                            return -1;
-                        } else {
-                            return 0;
-                        }
-                    } 
-                    // If descending selected then showApp part will work
-                    if( showApp.ascendingDescendingStatus === "descending" ){
-                        if (valueA < valueB) {
-                            return -1;
-                        } else if (valueA > valueB) {
-                            return 1;
-                        } else {
-                            return 0;
-                        }
+            // In a big account the tabs are loaded when the spreadsheet is chosen
+            loadTabs: function(done){
+                var self = this, id = this.spreadsheetID, request = ++this.request;
+                if(! this.spreadsheets[id] || this.spreadsheets[id][1]){
+                    done();
+                    return;
+                }
+                this.loading = true;
+                this.say(this.text.loading);
+                post({ action: 'wpgsi_worksheetList', SpreadsheetID: id }).then(function(response){
+                    if(response[0]){
+                        Vue.set(self.spreadsheets[id], 1, Object.assign({}, response[1]));
+                    }
+                    if(request !== self.request){
+                        return;
+                    }
+                    self.loading = false;
+                    self.say(response[0] ? '' : String(response[1]), ! response[0]);
+                    if(response[0]){
+                        done();
                     }
                 });
-                // Separating paginated values
-                showApp.googleSheetDataForTableRender = showApp.googleSheetData.slice( (showApp.currentPage - 1) * showApp.showNumberOfRows, showApp.currentPage * showApp.showNumberOfRows );
-                //  Setting ascending and descending status
-                if( showApp.ascendingDescendingStatus == "ascending"){
-                    showApp.ascendingDescendingStatus = "descending";
+            },
+            // Preview of the tab. An answer that arrives after another tab was chosen is ignored.
+            loadRows: function(){
+                var self = this, request = ++this.request;
+                this.clearPreview();
+                this.loading = false;
+                this.say('');
+                if(this.worksheetID === ''){
+                    return;
+                }
+                this.loading = true;
+                this.say(this.text.loading);
+                post({ action: 'wpgsi_ajaxWorksheetData', spreadsheetID: this.spreadsheetID, worksheetName: this.worksheetName }).then(function(response){
+                    if(request !== self.request){
+                        return;
+                    }
+                    self.loading = false;
+                    if(! response[0]){
+                        self.say(String(response[1]), true);
+                        return;
+                    }
+                    self.say('');
+                    self.titles = response[1][0] || [];
+                    self.rows   = response[1].slice(1);
+                });
+            },
+            // After sharing a spreadsheet: the newest list, without leaving the page
+            refreshSpreadsheets: function(){
+                var self = this;
+                this.loading = true;
+                this.say(this.text.refreshing);
+                post({ action: 'wpgsi_spreadsheetList' }).then(function(response){
+                    self.loading = false;
+                    if(response[0]){
+                        self.spreadsheets = Object.assign({}, response[1]);
+                    }
+                    self.say(response[0] ? self.text.refreshed : String(response[1]), ! response[0]);
+                });
+            },
+            cell: function(row, column){
+                return row[column] === undefined || row[column] === null ? '' : row[column];
+            },
+            sortBy: function(column){
+                this.sortDir    = (this.sortColumn === column && this.sortDir === 'asc') ? 'desc' : 'asc';
+                this.sortColumn = column;
+            },
+            arrow: function(column){
+                return this.sortColumn === column ? (this.sortDir === 'asc' ? '▲' : '▼') : '';
+            },
+            isHidden: function(column){
+                return this.hidden.indexOf(column) !== -1;
+            },
+            toggleColumn: function(column){
+                if(this.isHidden(column)){
+                    this.hidden = this.hidden.filter(function(item){ return item !== column; });
+                } else if(this.hidden.length >= this.columnCount - 1){
+                    this.say(this.text.oneColumn, true);
                 } else {
-                    showApp.ascendingDescendingStatus = "ascending";
+                    this.hidden = this.hidden.concat(column);
                 }
             },
-            disableColumnToDisplay(columnID){
-                // 
-                if(showApp.disableColumns.includes(columnID)){
-                    let updateDisableColumns = showApp.disableColumns.filter(x => x !== columnID);
-                    showApp.disableColumns = updateDisableColumns;
-                } else {
-                    showApp.disableColumns.push( columnID );
+            submitForm: function(event){
+                var problem = ! this.spreadsheetID ? this.text.needSpreadsheet : (this.worksheetID === '' ? this.text.needTab : '');
+                if(problem){
+                    event.preventDefault();
+                    this.say(problem, true);
+                    document.getElementById(this.spreadsheetID ? 'wpgsiShowTab' : 'wpgsiShowSpreadsheet').focus();
                 }
-            },
-            movePrevious(){
-                //  Decrement the current page 
-                if( showApp.currentPage != 1 ){
-                    showApp.currentPage  =  -- showApp.currentPage;
-                }
-                // Separating paginated values
-                showApp.googleSheetDataForTableRender = showApp.googleSheetData.slice( (showApp.currentPage - 1) * showApp.showNumberOfRows, showApp.currentPage * showApp.showNumberOfRows );
-            },
-            moveNext(){
-                let totalNumberOfPage =  Math.ceil( showApp.googleSheetData.length / showApp.showNumberOfRows ); 
-                //  Increment current page
-                if( showApp.currentPage != totalNumberOfPage ){
-                    showApp.currentPage  = ++ showApp.currentPage;
-                }
-                // Separating paginated values
-                showApp.googleSheetDataForTableRender = showApp.googleSheetData.slice( (showApp.currentPage - 1) * showApp.showNumberOfRows, showApp.currentPage * showApp.showNumberOfRows );
             }
         },
+        created: function(){
+            this.request = 0;
+        },
         mounted: function(){
-            // Getting the data and parsing that 
-            let googleSheetsDetails = JSON.parse( showData.googleSheetsDetails );
-            // Check and Balance
-            if (googleSheetsDetails && typeof googleSheetsDetails === 'object' && !Array.isArray(googleSheetsDetails)) {
-                // Inserting data to the main data holder 
-                this.googleSheetsDetails = googleSheetsDetails;
-                // spreadSheet and WorkSheets holder 
-                let spreadSheetWorkSheets = {};
-                // Looping data 
-                for (let spreadsheetID in googleSheetsDetails) {
-                    for (let worksheetID in  googleSheetsDetails[spreadsheetID][1]) {
-                        let tmpHolder = [];
-                        tmpHolder.push(spreadsheetID);
-                        tmpHolder.push(worksheetID);
-                        spreadSheetWorkSheets[ btoa(JSON.stringify(tmpHolder)) ] = googleSheetsDetails[spreadsheetID][0] + " ⯈ " + googleSheetsDetails[spreadsheetID][1][worksheetID];
-                    }
-                }
-                // Inserting data to the main data holder 
-                this.spreadSheetWorkSheets = spreadSheetWorkSheets;
-            }
-
-            // insert selectedSpreadSheetWorkSheet if this is a edit
-            if(showData.selectedSpreadSheetWorkSheet){
-                this.selectedSpreadSheetWorkSheet = showData.selectedSpreadSheetWorkSheet;
-            }
-            // insert showNumberOfRows if this is a edit
-            if(showData.showNumberOfRows){
-                this.showNumberOfRows = showData.showNumberOfRows;
-            }
-            // insert syncFrequency if this is a edit
-            if(showData.syncFrequency){
-                this.syncFrequency = showData.syncFrequency;   
-            }
-            // insert disableColumns if this is a edit
-            if(showData.disableColumns){
-                let disableColumns =  JSON.parse(JSON.stringify(showData.disableColumns));
-                for (id in disableColumns) {
-                    this.disableColumns.push(parseInt(disableColumns[id]));
-                }
+            // Edit page: the saved tab, with its hidden columns
+            if(this.spreadsheetID){
+                this.loadTabs(this.loadRows);
             }
         }
     });
-}
+})();

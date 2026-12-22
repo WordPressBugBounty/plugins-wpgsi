@@ -190,6 +190,20 @@ class Wpgsi_Common {
 	}
 
 	/**
+	 * Rebuilds the cached list of integrations. The events ask this list whether anything has to be sent,
+	 * so call it after every change: save, delete, duplicate, on or off.
+	 * @since      3.9.0
+	*/
+	public function wpgsi_refresh_integrations(){
+		$integrations = $this->wpgsi_getIntegrations();
+		if($integrations[0]){
+			set_transient('wpgsi_integrations', $integrations[1]);
+		} else {
+			delete_transient('wpgsi_integrations');
+		}
+	}
+
+	/**
 	 * One security check for admin actions: capability + nonce, and optionally that the ID is one of
 	 * the plugin's own posts. Stops the request (wp_die, or a JSON error for AJAX) when anything fails.
 	 * @since      3.9.0
@@ -218,25 +232,100 @@ class Wpgsi_Common {
 	}
 
 	/**
+	 * The message for a result code in the address (&rms=... and &msg=...) of one of the plugin's pages.
+	 * Every handler that redirects tells the user what happened this way.
+	 * @since      3.9.0
+	 * @param      string    $page    wpgsi | wpgsi-show | wpgsi-settings
+	 * @param      string    $code
+	 * @return     array     array(success|warning|error, text), empty for an unknown code.
+	*/
+	public function wpgsi_notice($page, $code){
+		$again   = __('Nothing was saved. Please choose everything again and save.', 'wpgsi');
+		$notices = array(
+			'wpgsi' => array(
+				'success'       => array('success', __('Integration saved.', 'wpgsi')),
+				'deleted'       => array('success', __('Integration deleted.', 'wpgsi')),
+				'duplicated'    => array('success', __('This is the copy. It is switched off: change what you need, save it, then switch it on in the list.', 'wpgsi')),
+				'fail'          => array('error', __('This integration was not found.', 'wpgsi')),
+				'fail_delete'   => array('error', __('The integration could not be deleted. Please try again.', 'wpgsi')),
+				'fail_insert'   => array('error', __('The integration could not be saved. Please try again.', 'wpgsi')),
+				'no_capability' => array('error', __('You do not have permission to do this.', 'wpgsi')),
+				'empty_edit_id' => array('error', $again),
+				'fail_empty_IntegrationTitle'      => array('error', __('Nothing was saved: the integration needs a name.', 'wpgsi')),
+				'fail_empty_DataSource'            => array('error', __('Nothing was saved: choose an event.', 'wpgsi')),
+				'fail_empty_DataSourceID'          => array('error', __('Nothing was saved: choose an event.', 'wpgsi')),
+				'fail_empty_Worksheet_worksheetID' => array('error', __('Nothing was saved: choose a tab of the spreadsheet.', 'wpgsi')),
+				'fail_empty_Spreadsheet'           => array('error', __('Nothing was saved: choose a spreadsheet.', 'wpgsi')),
+				'fail_empty_SpreadsheetID'         => array('error', __('Nothing was saved: choose a spreadsheet.', 'wpgsi')),
+				'fail_empty_Relation'              => array('error', __('Nothing was saved: fill at least one column.', 'wpgsi')),
+				'fail_empty_IntegrationPlatform'   => array('error', __('Nothing was saved: this event is not available any more. Is its plugin still active?', 'wpgsi')),
+			),
+			'wpgsi-show' => array(
+				'success'                           => array('success', __('Sheet table saved.', 'wpgsi')),
+				'deleted'                           => array('success', __('Sheet table deleted.', 'wpgsi')),
+				'enabled'                           => array('success', __('Sheet table switched on.', 'wpgsi')),
+				'disabled'                          => array('success', __('Sheet table switched off. Visitors do not see it.', 'wpgsi')),
+				'synced'                            => array('success', __('Sheet table updated with the newest data from Google.', 'wpgsi')),
+				'saved_empty'                       => array('warning', __('Sheet table saved, but Google sent no data. Check that the tab is not empty, then use "Update now".', 'wpgsi')),
+				'fail'                              => array('error', __('That did not work. Please try again.', 'wpgsi')),
+				'error'                             => array('error', __('The sheet table could not be saved. Please try again.', 'wpgsi')),
+				'spreadsheetID'                     => array('error', __('Nothing was saved: choose a spreadsheet.', 'wpgsi')),
+				'spreadsheetName'                   => array('error', __('Nothing was saved: choose a spreadsheet.', 'wpgsi')),
+				'worksheetID'                       => array('error', __('Nothing was saved: choose a tab of the spreadsheet.', 'wpgsi')),
+				'worksheetName'                     => array('error', __('Nothing was saved: choose a tab of the spreadsheet.', 'wpgsi')),
+				'spreadsheetIDorWorksheetNameEmpty' => array('error', __('This table has no spreadsheet or tab. Edit it, choose them and save.', 'wpgsi')),
+				'googleWorksheetDataError'          => array('error', __('Google sent no data, so the table was not changed. Check that the tab is not empty and that the spreadsheet is still shared with your service account.', 'wpgsi')),
+			),
+			'wpgsi-settings' => array(
+				'success'        => array('success', __('Google accepted your key. Now share your spreadsheet with the email address below.', 'wpgsi')),
+				'removed'        => array('success', __('The key was removed. Nothing is sent to Google Sheets until you add a key again.', 'wpgsi')),
+				'false'          => array('error', __('Google did not accept this key. Make a new key and paste the whole file.', 'wpgsi')),
+				'false_file'     => array('error', __('This is not a complete key file. Open the downloaded .json file, copy everything from the first { to the last } and paste it here.', 'wpgsi')),
+				'log_on'         => array('success', __('The log is switched on.', 'wpgsi')),
+				'log_off'        => array('success', __('The log is switched off and its entries are deleted.', 'wpgsi')),
+			),
+		);
+		return isset($notices[$page][$code]) ? $notices[$page][$code] : array();
+	}
+
+	/**
+	 * "Connect Google first" message with a link to the guide, for sites without a service account key.
+	 * @since      3.9.0
+	*/
+	public function wpgsi_no_credential_notice(){
+		echo "<div class='notice notice-warning inline'><p>" . esc_html__('This site is not connected to Google yet, so nothing can be sent or shown.', 'wpgsi') . " <a href='" . esc_url(admin_url('admin.php?page=wpgsi-settings&action=service-account-help')) . "'>" . esc_html__('Connect it with the step-by-step guide', 'wpgsi') . "</a></p></div>";
+	}
+
+	/**
 	 * "Share your sheet with ..." hint with a copy button. Shown wherever Google can't open a sheet.
 	 * @since      3.9.0
+	 * @param      string    $refreshAttributes    Attributes of a "Refresh list" button (fixed text from the form, never user data); no button without them.
 	 * @return     string    HTML, empty when no credential is saved.
 	*/
-	public function wpgsi_share_hint(){
+	public function wpgsi_share_hint($refreshAttributes = ''){
 		$credential = get_option('wpgsi_google_credential', FALSE);
 		if(! is_array($credential) OR empty($credential['client_email'])){
 			return '';
 		}
-		$email = esc_attr($credential['client_email']);
 		$html  = "<span class='wpgsi-share-hint'>";
-		$html .= esc_html__('Share your spreadsheet (as Editor) with', 'wpgsi') . " <code>" . esc_html($credential['client_email']) . "</code> ";
-		$html .= "<button type='button' class='button-secondary button-small' onclick='navigator.clipboard.writeText(\"" . $email . "\"); this.innerText=\"" . esc_attr__('Copied', 'wpgsi') . "\";'>" . esc_html__('Copy', 'wpgsi') . "</button>";
+		$html .= esc_html__('Share your spreadsheet (as Editor) with', 'wpgsi') . " <code>" . esc_html($credential['client_email']) . "</code> " . $this->wpgsi_copy_button();
 		# The spreadsheet list is cached for 5 minutes, so offer a refresh after sharing
-		if(is_admin() AND isset($_GET['page']) AND $_GET['page'] === 'wpgsi'){
-			$html .= " <a href='" . esc_url(add_query_arg('wpgsi_refresh', '1')) . "' style='text-decoration: none;'>" . esc_html__('Refresh list', 'wpgsi') . "</a>";
+		if($refreshAttributes !== ''){
+			$html .= " <button type='button' class='button wpgsi-small' " . $refreshAttributes . ">" . esc_html__('Refresh list', 'wpgsi') . "</button>";
 		}
 		$html .= "</span>";
 		return $html;
+	}
+
+	/**
+	 * A "Copy" button for the element right before it, like <code>text</code>.
+	 * Browsers have navigator.clipboard only on https and localhost; on other sites the text is selected and copied the old way.
+	 * @since      3.9.0
+	 * @return     string    HTML
+	*/
+	public function wpgsi_copy_button(){
+		$script = 'var c = this.previousElementSibling; if(navigator.clipboard){ navigator.clipboard.writeText(c.textContent); } else { getSelection().selectAllChildren(c); document.execCommand("copy"); } this.innerText = this.getAttribute("data-copied");';
+		return "<button type='button' class='button wpgsi-small' data-copied='" . esc_attr__('Copied', 'wpgsi') . "' onclick='" . $script . "'>" . esc_html__('Copy', 'wpgsi') . "</button>";
 	}
 
 	# class ends

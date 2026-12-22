@@ -126,17 +126,57 @@ class Wpgsi_Store {
 	/**
 	 * Newest log entries, filtered.
 	 * @since    3.9.0
-	 * @param    array    $filters    status: success|error, integration: id, search: text, limit
+	 * @param    array    $filters    status: success|error|skipped, integration: id, search: text, limit, offset
 	 * @return   array    rows as objects (id, code, source, message, context array, integration_id, created_at)
 	 */
 	public static function get_logs($filters = array()){
 		global $wpdb;
-		$where = array('1=1');
-		$args  = array();
+		list($where, $args) = self::log_where($filters);
+		$args[] = isset($filters['limit']) ? absint($filters['limit']) : self::LOG_LIMIT;
+		$args[] = isset($filters['offset']) ? absint($filters['offset']) : 0;
+		$sql    = "SELECT * FROM " . self::log_table() . " WHERE " . $where . " ORDER BY id DESC LIMIT %d OFFSET %d";
+		$rows   = $wpdb->get_results($wpdb->prepare($sql, $args));
+		foreach((array) $rows as $row){
+			$row->context = json_decode((string) $row->context, TRUE);
+			$row->context = is_array($row->context) ? $row->context : array();
+		}
+		return (array) $rows;
+	}
+
+	/**
+	 * How many log entries match the filters (see get_logs).
+	 * @since    3.9.0
+	 */
+	public static function count_logs($filters = array()){
+		global $wpdb;
+		list($where, $args) = self::log_where($filters);
+		$sql = "SELECT COUNT(*) FROM " . self::log_table() . " WHERE " . $where;
+		return (int) $wpdb->get_var($args ? $wpdb->prepare($sql, $args) : $sql);
+	}
+
+	/**
+	 * Codes of rows that were left out on purpose: sent twice (535), conditions not met (537). They are not errors.
+	 * @since    3.9.0
+	 */
+	public static function skipped_codes(){
+		return array('535', '537');
+	}
+
+	/**
+	 * WHERE part of the log filters: array(sql, arguments).
+	 * @since    3.9.0
+	 */
+	private static function log_where($filters){
+		global $wpdb;
+		$where   = array('1=1');
+		$args    = array();
+		$skipped = "'" . implode("','", self::skipped_codes()) . "'";
 		if(! empty($filters['status']) AND $filters['status'] == 'success'){
 			$where[] = "code = '200'";
 		} elseif(! empty($filters['status']) AND $filters['status'] == 'error'){
-			$where[] = "code <> '200'";
+			$where[] = "code <> '200' AND code NOT IN ({$skipped})";
+		} elseif(! empty($filters['status']) AND $filters['status'] == 'skipped'){
+			$where[] = "code IN ({$skipped})";
 		}
 		if(! empty($filters['integration'])){
 			$where[] = 'integration_id = %d';
@@ -147,14 +187,7 @@ class Wpgsi_Store {
 			$where[] = '(message LIKE %s OR code LIKE %s OR source LIKE %s OR context LIKE %s)';
 			array_push($args, $like, $like, $like, $like);
 		}
-		$args[] = isset($filters['limit']) ? absint($filters['limit']) : self::LOG_LIMIT;
-		$sql    = "SELECT * FROM " . self::log_table() . " WHERE " . implode(' AND ', $where) . " ORDER BY id DESC LIMIT %d";
-		$rows   = $wpdb->get_results($wpdb->prepare($sql, $args));
-		foreach((array) $rows as $row){
-			$row->context = json_decode((string) $row->context, TRUE);
-			$row->context = is_array($row->context) ? $row->context : array();
-		}
-		return (array) $rows;
+		return array(implode(' AND ', $where), $args);
 	}
 
 	/**

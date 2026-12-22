@@ -1,151 +1,165 @@
-<div class="wrap">
-	<div id="icon-options-general" class="icon32"> </div>
-	<h1> <?php 
-esc_attr_e( "Google service account Settings ", "wpgsi" );
-?> </h1>
+<?php
 
-    <div id="wpgsi_google"> <br>
-        <form name="woogs_settings" method="POST" action="<?php 
-echo esc_url( admin_url( 'admin-post.php' ) );
-?>" > 
-            <!-- Form Submission  Fields Starts -->
-            <input type="hidden" name="action" value="google_settings">
-            <input type="hidden" name="nonce"  value="<?php 
-echo wp_create_nonce( 'wpgsi-google-nonce' );
-?>" > 
-            <!-- Form Submission  Fields Ends -->
-            <?php 
-if ( isset( $credential['client_email'] ) ) {
+/**
+ * Settings page: the Google service account key, and links to the health check, the log and the guide.
+ * Included by Wpgsi_Settings::wpgsi_settings_view(), which sets $credential.
+ */
+$wpgsiConnected = (is_array( $credential ) and !empty( $credential['client_email'] ));
+$wpgsiGuide = admin_url( 'admin.php?page=wpgsi-settings&action=service-account-help' );
+?>
+<div class="wrap">
+	<h1 class="wp-heading-inline"><?php 
+esc_html_e( 'Settings', 'wpgsi' );
+?></h1>
+	<a class="page-title-action" href="<?php 
+echo esc_url( admin_url( 'admin.php?page=wpgsi-settings&action=health' ) );
+?>"><?php 
+esc_html_e( 'Health check', 'wpgsi' );
+?></a>
+	<a class="page-title-action" href="<?php 
+echo esc_url( admin_url( 'admin.php?page=wpgsi-settings&action=log' ) );
+?>"><?php 
+esc_html_e( 'Log', 'wpgsi' );
+?></a>
+	<a class="page-title-action" href="<?php 
+echo esc_url( $wpgsiGuide );
+?>"><?php 
+esc_html_e( 'Step-by-step guide', 'wpgsi' );
+?></a>
+	<hr class="wp-header-end">
+
+	<h2><?php 
+esc_html_e( 'Connection to Google', 'wpgsi' );
+?></h2>
+	<?php 
+if ( $wpgsiConnected ) {
     ?>
-                <!-- credential JSON Starts disabled -->
-                <p><b> Service Account email address : </b></p>
-                <textarea id="credentialFinal" name="credential" cols="80" rows="8"  class="large-text" disabled > 
-                    <?php 
-    echo "*** Share your Google spreadsheet with this service account email address :  " . esc_html( $credential['client_email'] );
+		<?php 
+    $wpgsiToken = $this->googleSheet->wpgsi_token_validation_checker();
     ?>
-                </textarea>
-                <br><br>
-                <!-- credential JSON Ends -->
-                <?php 
-    echo "<a href=" . admin_url( 'admin-post.php?action=google_settings&deleteCredential=1&nonce=' ) . wp_create_nonce( 'wpgsi-google-nonce-delete' ) . " class='button-secondary' style=' text-decoration: none; color: #7f7f7f;'>  Remove Credential  </a>";
-    $ret = $this->googleSheet->wpgsi_token_validation_checker();
-    # Checking token is valid || Display it
-    if ( $ret[0] ) {
-        echo "<span style='vertical-align: middle;padding-top: 5px;' class='dashicons dashicons-yes'> </span>";
-        # if valid it will show tick
+		<?php 
+    if ( $wpgsiToken[0] ) {
+        ?>
+			<div class="notice notice-success inline"><p><b><?php 
+        esc_html_e( 'Connected.', 'wpgsi' );
+        ?></b> <?php 
+        esc_html_e( 'Google accepts the saved key.', 'wpgsi' );
+        ?></p></div>
+		<?php 
     } else {
-        echo "<span style='vertical-align: middle;padding-top: 5px;' class='dashicons dashicons-no'>  </span>";
-        # if false it will Show cross
+        ?>
+			<div class="notice notice-error inline"><p><b><?php 
+        esc_html_e( 'Not connected.', 'wpgsi' );
+        ?></b> <?php 
+        esc_html_e( 'Google does not accept the saved key, or it cannot be reached. Check the internet connection. If it stays like this, remove the key and add a new one.', 'wpgsi' );
+        ?></p></div>
+		<?php 
     }
     ?>
-            <?php 
+		<p><?php 
+    echo $this->common->wpgsi_share_hint();
+    ?></p>
+		<p class="description"><?php 
+    esc_html_e( 'The plugin only sees spreadsheets that are shared with this address.', 'wpgsi' );
+    ?></p>
+		<p>
+			<a class="button" id="wpgsi-remove-key" href="<?php 
+    echo esc_url( admin_url( 'admin-post.php?action=google_settings&deleteCredential=1&nonce=' . wp_create_nonce( 'wpgsi-google-nonce-delete' ) ) );
+    ?>"><?php 
+    esc_html_e( 'Remove key', 'wpgsi' );
+    ?></a>
+		</p>
+		<script>
+			document.getElementById('wpgsi-remove-key').addEventListener('click', function(event){
+				if(! window.confirm('<?php 
+    echo esc_js( __( 'Remove the key? All integrations and sheet tables stop working until you add a key again.', 'wpgsi' ) );
+    ?>')){ event.preventDefault(); }
+			});
+		</script>
+	<?php 
 } else {
     ?>
-                <!-- credential JSON Starts disabled -->
-                <p><b> Exactly copy the downloaded file Credentials, and Paste it here : </b></p>
-                <textarea id="credential" name="credential" cols="80" rows="8"  class="large-text">  </textarea>
-                <br><br>
-                <input type='submit' class='button-primary' name='save_btn'   value='Save' /> 
-                <span style='float:right; padding-right:25px;'> <a href='https://console.developers.google.com/apis/dashboard' target='_blank' style='text-decoration: none;font-style: italic; color: #ffba00;'> enable API & create service account</a> </span>
-                <!-- credential JSON Ends -->
-            <?php 
+		<form method="POST" action="<?php 
+    echo esc_url( admin_url( 'admin-post.php' ) );
+    ?>">
+			<input type="hidden" name="action" value="google_settings">
+			<input type="hidden" name="nonce" value="<?php 
+    echo esc_attr( wp_create_nonce( 'wpgsi-google-nonce' ) );
+    ?>">
+			<p><?php 
+    esc_html_e( 'The plugin talks to Google with a service account: a robot account that only sees the spreadsheets you share with it. You make one once, and it is free.', 'wpgsi' );
+    ?>
+			<a href="<?php 
+    echo esc_url( $wpgsiGuide );
+    ?>"><?php 
+    esc_html_e( 'Show me how, step by step', 'wpgsi' );
+    ?></a></p>
+			<p><label for="credential"><b><?php 
+    esc_html_e( 'Key of the service account', 'wpgsi' );
+    ?></b></label></p>
+			<textarea id="credential" name="credential" rows="8" class="large-text code" spellcheck="false" required aria-describedby="wpgsi-key-help" placeholder="{ &quot;type&quot;: &quot;service_account&quot;, ... }"></textarea>
+			<p class="description" id="wpgsi-key-help"><?php 
+    esc_html_e( 'Open the .json file you downloaded from Google, copy all of it and paste it here.', 'wpgsi' );
+    ?></p>
+			<p><input type="submit" class="button button-primary" name="save_btn" value="<?php 
+    esc_attr_e( 'Save key', 'wpgsi' );
+    ?>"></p>
+		</form>
+	<?php 
 }
 ?>
-            <!--  Log Link  -->
-            <span style='float:right; padding-right:25px;'><a href="<?php 
-echo admin_url( 'admin.php?page=wpgsi-settings&action=log' );
-?>" style='text-decoration: none;font-style: italic;'  >  log for good ! log page. </a> </span>
-            <span style='float:right; padding-right:25px;'><a href="<?php 
-echo admin_url( 'admin.php?page=wpgsi-settings&action=health' );
-?>" style='text-decoration: none;font-style: italic;'  > <?php 
-esc_html_e( 'health check', 'wpgsi' );
-?> </a> </span>
-        </form> <br><br>  
-        <p>
-            <i>
-                <span> 
-                    <b>1.</b> <code><b>step-by-step</b></code>  instructions for creating  <a href="<?php 
-echo admin_url( 'admin.php?page=wpgsi-settings&action=service-account-help' );
-?>" style='text-decoration: none;' target="_blank" > Google Service account & Service account credentials </a>
-                </span>
-                <br><br>
 
-                <span> 
-                    <b>2.</b> If your integration <b> didn't send data to Google Sheets </b> or didn't respond to the event, Please Delete that integration and create a new one.</a>
-                </span>
-                <br><br>
+	<h2><?php 
+esc_html_e( 'If something does not work', 'wpgsi' );
+?></h2>
+	<ul class="ul-disc">
+		<li><?php 
+echo "<a href='" . esc_url( admin_url( 'admin.php?page=wpgsi-settings&action=health' ) ) . "'>" . esc_html__( 'Run the health check', 'wpgsi' ) . "</a>. " . esc_html__( 'It tests the connection and every integration, and tells you what to do.', 'wpgsi' );
+?></li>
+		<li><?php 
+echo "<a href='" . esc_url( admin_url( 'admin.php?page=wpgsi-settings&action=log' ) ) . "'>" . esc_html__( 'Open the log', 'wpgsi' ) . "</a>. " . esc_html__( 'It shows every row that was sent, and why a row was not sent. Failed rows can be sent again from there.', 'wpgsi' );
+?></li>
+		<li><?php 
+esc_html_e( 'Your spreadsheet is not in the list? Share it, as Editor, with the address of your service account.', 'wpgsi' );
+?></li>
+	</ul>
 
-                <span> 
-                    <b>3.</b> Please share your google spreadsheet with your service account email. Otherwise, it will not work.
-                </span>
-                <br><br>
+	<h2><?php 
+esc_html_e( 'Good to know', 'wpgsi' );
+?></h2>
+	<ul class="ul-disc">
+		<li><?php 
+esc_html_e( 'A Google Sheet can also update your site: posts, pages and custom post types, users, products, orders and database tables. When the ID column is empty, a new item is made. Posts and pages are free, the rest is in the Professional version.', 'wpgsi' );
+?></li>
+		<li><?php 
+esc_html_e( 'All WordPress events are free. Events of other plugins are in the Professional version, and you can try it for 7 days.', 'wpgsi' );
+?></li>
+		<li><?php 
+esc_html_e( 'No other service is in between: your site talks to Google directly.', 'wpgsi' );
+?></li>
+	</ul>
 
-                <span> 
-                    <b>4.</b> You can only update and create WordPress post type, users and database table from Google sheet. ( users and database table are in the professional version )
-                </span>
-                <br><br>
-
-                <span> 
-                    <b>5.</b> If USER ID or POST ID  is not present then a new user or post will be created. remember it may create it also setting dependent.
-                </span>
-                <br><br>
-
-                <span> 
-                    <b>6.</b> All default WordPress events are in the <b> Free version </b>. enjoy ! 3rd party plugin events are in the Professional version. Though, some events are in the Free version to see the functionality.
-                </span>
-                <br><br>
-
-                <span> 
-                    <b>7.</b> You can use the Professional version for 7 days as a Trial.
-                </span>
-                <br><br>
-
-                <span> 
-                    <b>8.</b> Spreadsheet Integration uses <code> <a style='text-decoration: none;' href='https://github.com/woocommerce/woocommerce/blob/master/templates/checkout/thankyou.php'> woocommerce_thankyou</a></code> Hook for WooCommerce Checkout Page orders so it will  <b>  not </b> work 
-                    without any thank you page. Please make sure you have a thank you page for WooCommerce. 
-                </span> 
-                <br><br>
-
-                <span> 
-                   <b>9.</b> Professional version supports custom post type that is created with wordpress default <code><a style='text-decoration: none;' href='https://developer.wordpress.org/reference/functions/register_post_type'> register_post_type()</a></code> Function . The professional version also supports <b> MetaData </b> as a data source.
-                </span> 
-                <br><br>
-
-                <span> 
-                   <b>10.</b> Every WordPress installation is <b>different</b>, their version, PHP version, MySql version, even hosting environments are different, so please follow the installation instructions carefully.
-                </span> 
-                <br><br>
-
-                <span>
-                  <b>11.</b> This Plugin has <b> 21 </b> files and  <b>19,497</b> lines of code,  It is the First & only Google service account-based Plugin in the Whole WordPress. 
-                    A service account is the most secure and idiomatic way to connect Google API with a single service no more 3rd party & Oauth2.  
-                    Just your site and Google API.
-                    Development, Testing, and Debugging take a lot of time & patience. 
-                    I hope you will appreciate my effort. 
-                </span> 
-                
-                <!-- For Paid User  -->
-                <?php 
+	<p>
+		<?php 
 ?>
-                
-                <!-- for Free and Trial  user  -->
-                <?php 
+		<?php 
 if ( wpgsi_fs()->is_trial() || wpgsi_fs()->is_not_paying() ) {
     ?>
-                    If possible Please purchase the <?php 
-    echo '<a style="text-decoration: none;" href="' . wpgsi_fs()->get_upgrade_url() . '">' . __( ' Professional copy', 'my-text-domain' ) . '</a>';
-    ?>, 
-                    if not  please leave a <a style='text-decoration: none;' href='https://wordpress.org/support/plugin/wpgsi/reviews/?filter=5'> 5-star review </a>, It will inspire me to add more awesome feature .    
-                    <br><br> 
-                    thank you & kindest regards.
-                    <br><br>
-                    <b> P.S :</b> <a style="text-decoration: none;" href=" <?php 
-    echo admin_url( 'admin.php?page=wpgsi-contact' );
-    ?> "> let me know your questions & thoughts.</a> 
-                <?php 
+			<a href="<?php 
+    echo esc_url( wpgsi_fs()->get_upgrade_url() );
+    ?>"><?php 
+    esc_html_e( 'See the Professional version', 'wpgsi' );
+    ?></a> &middot;
+		<?php 
 }
 ?>
-            </i>
-        </p>
-    </div>
-</div> 
+		<a href="https://wordpress.org/support/plugin/wpgsi/reviews/?filter=5" target="_blank" rel="noopener noreferrer"><?php 
+esc_html_e( 'Leave a review', 'wpgsi' );
+?></a> &middot;
+		<a href="<?php 
+echo esc_url( admin_url( 'admin.php?page=wpgsi-contact' ) );
+?>"><?php 
+esc_html_e( 'Ask a question', 'wpgsi' );
+?></a>
+	</p>
+</div>

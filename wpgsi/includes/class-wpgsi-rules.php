@@ -21,7 +21,7 @@ class Wpgsi_Rules {
 	 * Allowed column formats.
 	 * @since    3.9.0
 	 */
-	public static $formats = array('upper', 'lower', 'title', 'trim', 'number', 'money', 'date_ymd', 'date_dmy', 'date_mdy', 'datetime');
+	public static $formats = array('upper', 'lower', 'title', 'trim', 'number', 'money', 'date_ymd', 'date_dmy', 'date_mdy', 'datetime', 'text');
 
 	/**
 	 * Allowed worksheet routing modes. Empty string means the selected worksheet.
@@ -275,9 +275,65 @@ class Wpgsi_Rules {
 	}
 
 	/**
-	 * Builds the row that will be sent to Google Sheets, same way the plugin always did:
+	 * Google reads every value as if it was typed into the sheet: "=..." becomes a live formula, "+880..." and "0171..." lose
+	 * their first character. A leading apostrophe makes Google keep the value as text; it is not shown in the sheet.
+	 * @since    3.9.0
+	 * @param    string    $value
+	 * @param    string    $format    Column format: "text" always keeps the value as text, "number" and "money" let numbers through.
+	 * @return   string
+	 */
+	public static function safe_cell($value, $format = ''){
+		$value = (string) $value;
+		if($value === ''){
+			return $value;
+		}
+		if($format === 'text'){
+			return "'" . $value;
+		}
+		if(($format === 'number' OR $format === 'money') AND is_numeric($value)){
+			return $value;
+		}
+		$asText = (preg_match('/^\s*[=+]/', $value)              # formula, or a phone number with its country code
+			OR preg_match('/^\s*[-@].*[A-Za-z(]/s', $value)     # "-A1+..." and "@..." can be formulas too; "-5" stays a number
+			OR preg_match('/^0\d{3,}$/', $value)                # phone number or postcode with a leading zero
+			OR preg_match('/^\d{16,}$/', $value)                # a number this long would be rounded
+			OR $value[0] === "'");                              # Google would eat this apostrophe
+		return $asText ? "'" . $value : $value;
+	}
+
+	/**
+	 * Fills the {{field}} placeholders of a formula the site owner typed in a cell, like =HYPERLINK("{{url}}").
+	 * Event data can only become a value there: inside quotes its quotes are doubled, outside quotes anything but a number is quoted.
+	 * @since    3.9.0
+	 * @param    string      $formula
+	 * @param    callable    $fill       function($placeholder): its value, or the same text when the field is unknown.
+	 * @return   string
+	 */
+	public static function build_formula($formula, $fill){
+		$out    = '';
+		$quotes = 0;
+		foreach(preg_split('/(\{\{[^{}]+\}\})/', $formula, -1, PREG_SPLIT_DELIM_CAPTURE) as $index => $part){
+			if($index % 2 === 0){
+				$quotes += substr_count($part, '"');
+				$out    .= $part;
+				continue;
+			}
+			$value = call_user_func($fill, $part);
+			if($value !== $part AND ! ($quotes % 2 === 0 AND is_numeric($value))){
+				$value = str_replace('"', '""', $value);
+				$value = ($quotes % 2) ? $value : '"' . $value . '"';
+			}
+			$out .= $value;
+		}
+		return $out;
+	}
+
+	/**
+	 * Builds the row that will be sent to Google Sheets:
 	 * {{field}} placeholders in each column relation are replaced by event data, then formats are applied.
 	 * {{field|format}} formats one field inside the cell (Professional); the column format then applies to the whole cell.
+	 * A cell that starts with "=" or an apostrophe was typed that way by the site owner and stays a formula or text.
+	 * Everything else goes through safe_cell(), so event data never becomes a formula.
 	 * @since    3.9.0
 	 * @param    array    $relation        column letter => relation text (or array).
 	 * @param    array    $data            Event data.
@@ -307,14 +363,22 @@ class Wpgsi_Rules {
 		$row = array();
 		if(is_array($relation)){
 			foreach($relation as $column => $value){
-				if(is_array($value)){
-					$row[$column] = implode(', ', $value);
-				} else {
-					$row[$column] = self::replace_placeholders($value, $placeholders, $formatted);
+				$format = isset($formats[$column]) ? $formats[$column] : '';
+				$value  = is_array($value) ? implode(', ', $value) : (string) $value;
+				$fill   = function($text) use ($placeholders, $formatted){
+					return Wpgsi_Rules::replace_placeholders($text, $placeholders, $formatted);
+				};
+				$typed  = substr(ltrim($value), 0, 1);
+				if($typed === '=' AND $format !== 'text'){
+					$row[$column] = self::format_value(self::build_formula($value, $fill), $format);
+					continue;
 				}
-				if(isset($formats[$column])){
-					$row[$column] = self::format_value($row[$column], $formats[$column]);
+				# A cell with only {{field|text}} is plain text, like the column format
+				if($fieldFormats AND preg_match('/^\s*\{\{[^{}]+\|\s*text\s*\}\}\s*$/', $value)){
+					$format = 'text';
 				}
+				$cell         = self::format_value($fill($value), $format);
+				$row[$column] = ($typed === "'") ? $cell : self::safe_cell($cell, $format);
 			}
 		}
 		return $row;
@@ -617,6 +681,24 @@ class Wpgsi_Rules {
 		}
 		$timestamp = (ctype_digit($value) AND strlen($value) >= 9) ? (int) $value : strtotime($value);
 		return ($timestamp === FALSE) ? $value : date($format, $timestamp);
+	}
+
+	/**
+	 * JSON for a post field or meta. Tags and ampersands are written as \u003C etc., so WordPress's HTML filters leave them alone.
+	 * WordPress removes one level of backslashes when saving: always pass the result through wp_slash().
+	 * @since    3.9.0
+	 */
+	public static function to_json($data){
+		return json_encode($data, JSON_HEX_TAG | JSON_HEX_AMP);
+	}
+
+	/**
+	 * Text of a cell, a column title or a tab name: one line, everything else is kept (<, & and % are normal text in a sheet).
+	 * It is not HTML-safe: escape it when showing it.
+	 * @since    3.9.0
+	 */
+	public static function clean_cell($value){
+		return trim(preg_replace('/[\x00-\x1F\x7F]+/', ' ', is_scalar($value) ? (string) $value : ''));
 	}
 
 	public static function clean_text($value){

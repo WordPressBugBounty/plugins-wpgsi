@@ -91,7 +91,19 @@ class Wpgsi_Settings {
 
 	# Admin menu init
 	public function wpgsi_settings_menu(){
-		add_submenu_page('wpgsi', __('Settings','wpgsi' ), __('Settings', 'wpgsi'),'manage_options','wpgsi-settings', array( $this,'wpgsi_settings_view'));
+		$hook = add_submenu_page('wpgsi', __('Settings','wpgsi' ), __('Settings', 'wpgsi'),'manage_options','wpgsi-settings', array( $this,'wpgsi_settings_view'));
+		add_action('load-' . $hook, array($this, 'wpgsi_settings_early_actions'));
+	}
+
+	/**
+	 * Switching the log on or off redirects, so it must run before WordPress prints the page.
+	 * wpgsi_settings_view() checks the permission and ends the request.
+	 * @since    3.9.0
+	*/
+	public function wpgsi_settings_early_actions(){
+		if(isset($_GET['action']) AND $_GET['action'] === 'logStatus'){
+			$this->wpgsi_settings_view();
+		}
 	}
 
 	public function wpgsi_settings_notices(){
@@ -118,17 +130,20 @@ class Wpgsi_Settings {
 			$logNonce = wp_create_nonce('wpgsi_log_status_nonce');
 			# For Log Page 
 			echo"<div class='wrap'>";
-				echo"<h1 class='wp-heading-inline'>  Log Page ";
-					if(! $logStatusOption  OR $logStatusOption == 'enable'){
-						echo"<span onclick='window.location=\"admin.php?page=wpgsi-settings&action=logStatus&_wpnonce=". $logNonce ."\"' ><code>Log status <input type='checkbox' checked=checked ></code></span>&#32;";
-					} else {
-						echo"<span style='color:red;' onclick='window.location=\"admin.php?page=wpgsi-settings&action=logStatus&_wpnonce=". $logNonce ."\"' ><code>Log status <input type='checkbox' ></code></span>&#32; ";
-					}
+				$logOn     = (! $logStatusOption  OR $logStatusOption == 'enable');
+				$logSwitch = admin_url('admin.php?page=wpgsi-settings&action=logStatus&_wpnonce=' . $logNonce);
+				$counts    = $this->events->wpgsi_integrations();
+				echo"<h1 class='wp-heading-inline'>" . esc_html__('Log', 'wpgsi') . "</h1> ";
+				echo"<a class='page-title-action' href='" . esc_url(admin_url('admin.php?page=wpgsi-settings')) . "'>&larr; " . esc_html__('Settings', 'wpgsi') . "</a> ";
+				echo"<a class='page-title-action' href='" . esc_url(admin_url('admin.php?page=wpgsi-settings&action=health')) . "'>" . esc_html__('Health check', 'wpgsi') . "</a> ";
+				# Switching off deletes every entry, so ask first
+				echo"<a class='page-title-action' href='" . esc_url($logSwitch) . "'" . ($logOn ? " onclick='return confirm(" . esc_attr(json_encode(__('Switch the log off? All its entries are deleted, and failed rows can no longer be sent again from here.', 'wpgsi'))) . ")'" : "") . ">" . ($logOn ? esc_html__('Switch log off', 'wpgsi') : esc_html__('Switch log on', 'wpgsi')) . "</a>";
+				echo"<hr class='wp-header-end'>";
+				if(! $logOn){
+					echo"<div class='notice notice-warning inline'><p>" . esc_html__('The log is switched off, so nothing new is written here.', 'wpgsi') . "</p></div>";
+				}
+				echo"<p class='description'>" . esc_html(sprintf(__('The newest %1$d entries are kept. Integrations: %2$d switched on, %3$d switched off. Version %4$s.', 'wpgsi'), Wpgsi_Store::LOG_LIMIT, $counts[2], $counts[3], $this->version)) . "</p>";
 
-					echo"<code>Last " . Wpgsi_Store::LOG_LIMIT . " log</code> &#32;&#32; ";
-					echo"<code>V". esc_html($this->version) ."</code> &#32;&#32; <code>". esc_html($this->events->wpgsi_integrations()[2]) ." Active Integration</code> &#32;&#32; <code>". esc_html($this->events->wpgsi_integrations()[3]) ." Hold Integration</code>";
-				echo"</h1>";
-			
 				# Retry result
 				if(isset($_GET['retry'])){
 					if($_GET['retry'] == 'success'){
@@ -138,18 +153,19 @@ class Wpgsi_Settings {
 					}
 				}
 				# Filters
-				$filterStatus      = (isset($_GET['status']) AND in_array($_GET['status'], array('success', 'error'), TRUE)) ? $_GET['status'] : '';
+				$filterStatus      = (isset($_GET['status']) AND in_array($_GET['status'], array('success', 'error', 'skipped'), TRUE)) ? $_GET['status'] : '';
 				$filterIntegration = isset($_GET['integration']) ? absint($_GET['integration']) : 0;
 				$filterSearch      = isset($_GET['s']) ? sanitize_text_field(wp_unslash($_GET['s'])) : '';
 				$integrations      = $this->common->wpgsi_getIntegrations();
-				echo "<form method='get' style='margin: 12px 0;'>";
+				echo "<form method='get' class='wpgsi-log-filters'>";
 					echo "<input type='hidden' name='page' value='wpgsi-settings'><input type='hidden' name='action' value='log'>";
-					echo "<select name='status'>";
+					echo "<select name='status' aria-label='" . esc_attr__('Kind of entry', 'wpgsi') . "'>";
 						echo "<option value=''>" . esc_html__('All entries', 'wpgsi') . "</option>";
 						echo "<option value='success'" . selected($filterStatus, 'success', FALSE) . ">" . esc_html__('Success', 'wpgsi') . "</option>";
 						echo "<option value='error'" . selected($filterStatus, 'error', FALSE) . ">" . esc_html__('Errors', 'wpgsi') . "</option>";
+						echo "<option value='skipped'" . selected($filterStatus, 'skipped', FALSE) . ">" . esc_html__('Skipped', 'wpgsi') . "</option>";
 					echo "</select> ";
-					echo "<select name='integration'>";
+					echo "<select name='integration' aria-label='" . esc_attr__('Integration', 'wpgsi') . "'>";
 						echo "<option value='0'>" . esc_html__('All integrations', 'wpgsi') . "</option>";
 						if($integrations[0]){
 							foreach($integrations[1] as $integration){
@@ -158,39 +174,50 @@ class Wpgsi_Settings {
 						}
 					echo "</select> ";
 					echo "<input type='search' name='s' value='" . esc_attr($filterSearch) . "' placeholder='" . esc_attr__('Search the log', 'wpgsi') . "'> ";
-					echo "<input type='submit' class='button-secondary' value='" . esc_attr__('Filter', 'wpgsi') . "'> ";
+					echo "<button type='submit' class='button'>" . esc_html__('Filter', 'wpgsi') . "</button> ";
 					if($filterStatus OR $filterIntegration OR $filterSearch !== ''){
-						echo "<a href='" . esc_url(admin_url('admin.php?page=wpgsi-settings&action=log')) . "' style='text-decoration: none;'>" . esc_html__('Reset', 'wpgsi') . "</a>";
+						echo "<a href='" . esc_url(admin_url('admin.php?page=wpgsi-settings&action=log')) . "'>" . esc_html__('Reset', 'wpgsi') . "</a>";
 					}
 				echo "</form>";
 
 				# Log entries (own table since 3.9.0), filtered in the database
 				Wpgsi_Store::maybe_install();
-				$wpgsi_logs = Wpgsi_Store::get_logs(array('status' => $filterStatus, 'integration' => $filterIntegration, 'search' => $filterSearch));
-				$shown = 0;
+				$perPage    = 50;
+				$filters    = array('status' => $filterStatus, 'integration' => $filterIntegration, 'search' => $filterSearch);
+				$total      = Wpgsi_Store::count_logs($filters);
+				$pages      = max(1, (int) ceil($total / $perPage));
+				$paged      = min($pages, isset($_GET['paged']) ? max(1, absint($_GET['paged'])) : 1);
+				$wpgsi_logs = Wpgsi_Store::get_logs($filters + array('limit' => $perPage, 'offset' => ($paged - 1) * $perPage));
 				foreach( $wpgsi_logs as $log ){
 					$context = $log->context;
-					$shown++;
-					if ( $log->code == 200 ) {
-						echo"<div class='notice notice-success inline'>";
+					# Rows left out on purpose are not errors
+					$kind = ($log->code == 200) ? 'success' : (in_array((string) $log->code, Wpgsi_Store::skipped_codes(), TRUE) ? 'info' : 'error');
+					echo"<div class='notice notice-" . $kind . " inline wpgsi-log'>";
+					echo"<time>" . esc_html($log->created_at) . "</time><div>";
+					# Long entries (rows, answers from Google) open on a click
+					$message = (string) $log->message;
+					$short   = function_exists('mb_substr') ? mb_substr($message, 0, 220) : substr($message, 0, 220);
+					if($short === $message){
+						echo esc_html($message);
 					} else {
-						echo"<div class='notice notice-error inline'>";
+						echo"<details><summary>" . esc_html($short) . "…</summary>" . esc_html($message) . "</details>";
 					}
-					echo"<p><span class='wpgsi-circle'>".esc_html($log->id);
-					echo" .</span>";
-					echo "<code>" . esc_html($log->code) . "</code>";
-					echo "<code>" . esc_html($log->source) . "</code>";
-					echo esc_html( $log->message );
-					echo" <code>". esc_html($log->created_at)  ."</code>";
 					# Failed rows can be sent again
 					if($log->code == 536 AND ! empty($context['integration_id']) AND isset($context['row'])){
-						echo " <a class='button-secondary button-small' href='" . esc_url(wp_nonce_url(admin_url('admin-post.php?action=wpgsi_retry_log&log=' . $log->id), 'wpgsi_retry_' . $log->id)) . "'>" . esc_html__('Retry', 'wpgsi') . "</a>";
+						echo " <a class='button wpgsi-small' href='" . esc_url(wp_nonce_url(admin_url('admin-post.php?action=wpgsi_retry_log&log=' . $log->id), 'wpgsi_retry_' . $log->id)) . "'>" . esc_html__('Send again', 'wpgsi') . "</a>";
 					}
-					echo"</p>";
+					# "Class | Class::method" says the class twice
+					$source = preg_replace('/^(\w+) \| (?=\1::)/i', '', (string) $log->source);
+					echo"</div><div class='wpgsi-log-source'>#" . esc_html($log->id) . " &middot; " . esc_html(sprintf(__('code %s', 'wpgsi'), $log->code)) . " &middot; " . esc_html($source) . "</div>";
 					echo"</div>";
 				}
-				if(! $shown){
+				if(! $wpgsi_logs){
 					echo "<p><i>" . esc_html__('No log entries to show.', 'wpgsi') . "</i></p>";
+				}
+				if($pages > 1){
+					echo"<div class='tablenav'><div class='tablenav-pages'><span class='displaying-num'>" . esc_html(sprintf(_n('%s entry', '%s entries', $total, 'wpgsi'), number_format_i18n($total))) . "</span> ";
+					echo paginate_links(array('base' => add_query_arg('paged', '%#%'), 'format' => '', 'current' => $paged, 'total' => $pages));
+					echo"</div></div>";
 				}
 			echo"</div>";
 		} elseif ( $action == 'health' ){
@@ -201,7 +228,8 @@ class Wpgsi_Settings {
 		} elseif ( $action == 'logStatus' ){
 			$this->common->wpgsi_verify_request('wpgsi_log_status_nonce');
 			#
-			if(! $logStatusOption  OR  $logStatusOption == 'enable'){
+			$switchOff = (! $logStatusOption  OR  $logStatusOption == 'enable');
+			if($switchOff){
 				# disabling the log
 				update_option( 'wpgsi_logStatus', 'disable' );
 				# Deleting All logs
@@ -210,7 +238,7 @@ class Wpgsi_Settings {
 				update_option( 'wpgsi_logStatus', 'enable' );
 			}
 			# redirecting to the log page again;
-			wp_redirect(admin_url('/admin.php?page=wpgsi-settings&action=log'));
+			wp_redirect(admin_url('/admin.php?page=wpgsi-settings&action=log&msg=' . ($switchOff ? 'log_off' : 'log_on')));
 			exit;
 		} else {
 			# For Settings View , If Not log or Help || Default 
@@ -225,28 +253,31 @@ class Wpgsi_Settings {
 	 * @param      array    $credential    Saved service account credential.
 	*/
 	public function wpgsi_health_check($credential){
-		$yes     = "<span class='dashicons dashicons-yes' style='color: #00a32a;'></span>";
-		$no      = "<span class='dashicons dashicons-no' style='color: #d63638;'></span>";
+		$yes     = "<span class='dashicons dashicons-yes' aria-hidden='true'></span><span class='screen-reader-text'>" . esc_html__('OK', 'wpgsi') . "</span>";
+		$no      = "<span class='dashicons dashicons-no' aria-hidden='true'></span><span class='screen-reader-text'>" . esc_html__('Problem', 'wpgsi') . "</span>";
 		$hintFor = FALSE;
 		echo "<div class='wrap'>";
 			echo "<h1 class='wp-heading-inline'>" . esc_html__('Health check', 'wpgsi') . "</h1> ";
+			echo "<a class='page-title-action' href='" . esc_url(admin_url('admin.php?page=wpgsi-settings')) . "'>&larr; " . esc_html__('Settings', 'wpgsi') . "</a> ";
+			echo "<a class='page-title-action' href='" . esc_url(admin_url('admin.php?page=wpgsi-settings&action=log')) . "'>" . esc_html__('Log', 'wpgsi') . "</a> ";
 			echo "<a class='page-title-action' href='" . esc_url(admin_url('admin.php?page=wpgsi-settings&action=health')) . "'>" . esc_html__('Run again', 'wpgsi') . "</a>";
-			echo "<table class='widefat striped' style='margin-top: 15px;'>";
-				echo "<thead><tr><td class='row-title'>" . esc_html__('Check', 'wpgsi') . "</td><td class='row-title' style='width: 60px;'>" . esc_html__('Status', 'wpgsi') . "</td><td class='row-title'>" . esc_html__('Details', 'wpgsi') . "</td></tr></thead>";
+			echo "<hr class='wp-header-end'>";
+			echo "<table class='widefat striped wpgsi-health'>";
+				echo "<thead><tr><th scope='col'>" . esc_html__('Check', 'wpgsi') . "</th><th scope='col' class='column-state'>" . esc_html__('Status', 'wpgsi') . "</th><th scope='col'>" . esc_html__('Details', 'wpgsi') . "</th></tr></thead>";
 				echo "<tbody>";
 					# Credentials
 					$hasCredential = (is_array($credential) AND ! empty($credential['client_email']));
-					echo "<tr><td>" . esc_html__('Service account credentials', 'wpgsi') . "</td><td>" . ($hasCredential ? $yes : $no) . "</td><td>" . ($hasCredential ? esc_html($credential['client_email']) : "<a href='" . esc_url(admin_url('admin.php?page=wpgsi-settings')) . "'>" . esc_html__('Add your credentials on the Settings page.', 'wpgsi') . "</a>") . "</td></tr>";
+					echo "<tr><td>" . esc_html__('Key of the service account', 'wpgsi') . "</td><td>" . ($hasCredential ? $yes : $no) . "</td><td>" . ($hasCredential ? esc_html($credential['client_email']) : "<a href='" . esc_url(admin_url('admin.php?page=wpgsi-settings')) . "'>" . esc_html__('Add your key on the Settings page.', 'wpgsi') . "</a>") . "</td></tr>";
 					# Token
 					$token = $hasCredential ? $this->googleSheet->wpgsi_token_validation_checker() : array(FALSE, '');
-					echo "<tr><td>" . esc_html__('Google access token', 'wpgsi') . "</td><td>" . ($token[0] ? $yes : $no) . "</td><td>" . ($token[0] ? esc_html__('Valid', 'wpgsi') : esc_html__('Not valid. Remove the credential and save it again.', 'wpgsi')) . "</td></tr>";
+					echo "<tr><td>" . esc_html__('Google access token', 'wpgsi') . "</td><td>" . ($token[0] ? $yes : $no) . "</td><td>" . ($token[0] ? esc_html__('Valid', 'wpgsi') : esc_html__('Not valid. Remove the key on the Settings page and add it again.', 'wpgsi')) . "</td></tr>";
 					# Send queue
 					Wpgsi_Store::maybe_install();
 					$queue   = Wpgsi_Store::queue_counts();
 					$queueOk = ($queue['failed'] === 0);
 					$details = sprintf(esc_html__('%1$d waiting or retrying, %2$d sending, %3$d sent (last 7 days), %4$d failed after all retries.', 'wpgsi'), $queue['pending'], $queue['sending'], $queue['done'], $queue['failed']);
 					if($queue['failed']){
-						$details .= " <a href='" . esc_url(admin_url('admin.php?page=wpgsi-settings&action=log&status=error&s=536')) . "' style='text-decoration: none;'>" . esc_html__('Failed rows can be retried from the log.', 'wpgsi') . "</a>";
+						$details .= " <a href='" . esc_url(admin_url('admin.php?page=wpgsi-settings&action=log&status=error&s=536')) . "'>" . esc_html__('Failed rows can be sent again from the log.', 'wpgsi') . "</a>";
 					}
 					if(! wp_next_scheduled('wpgsi_queue_cron')){
 						$queueOk  = FALSE;
@@ -266,30 +297,30 @@ class Wpgsi_Settings {
 							}
 							$result  = $access[$spreadsheetID];
 							$ok      = ($result[0] && isset($result[3][$integration['WorksheetID']]));
-							$details = esc_html($integration['Spreadsheet']) . " &#11208; " . esc_html($integration['Worksheet']) . "<br>";
+							$details = esc_html($integration['Spreadsheet']) . " &rsaquo; " .esc_html($integration['Worksheet']) . "<br>";
 							if(! $result[0]){
 								$details .= esc_html($result[1]);
 								if(in_array((int) $result[2], array(403, 404), TRUE)){
 									$hintFor = TRUE;
 								}
 							} elseif(! isset($result[3][$integration['WorksheetID']])){
-								$details .= esc_html__('The selected worksheet no longer exists. Edit the integration and select it again.', 'wpgsi');
+								$details .= esc_html__('The chosen tab no longer exists. Edit the integration and choose it again.', 'wpgsi');
 							} else {
 								$details .= esc_html__('Google can open this sheet.', 'wpgsi');
 							}
 							# Last send
 							$last = get_post_meta($integration['IntegrationID'], 'wpgsi_last_result', TRUE);
 							if(is_array($last) AND ! empty($last['time'])){
-								$details .= "<br><i>" . esc_html__('Last send', 'wpgsi') . ": " . esc_html($last['time']) . " — " . ($last['ok'] ? esc_html__('success', 'wpgsi') : esc_html($last['message'])) . "</i>";
+								$details .= "<br><span class='description'>" . esc_html__('Last send', 'wpgsi') . ": " . esc_html($last['time']) . " — " . ($last['ok'] ? esc_html__('success', 'wpgsi') : esc_html($last['message'])) . "</span>";
 								if(! $last['ok']){
 									$ok = FALSE;
 								}
 							}
-							$title = esc_html(get_the_title($integration['IntegrationID']));
+							$title = "<a href='" . esc_url(admin_url('admin.php?page=wpgsi&action=edit&id=' . absint($integration['IntegrationID']))) . "'>" . esc_html(get_the_title($integration['IntegrationID'])) . "</a>";
 							if($integration['Status'] != 'publish'){
-								$title .= " <i>(" . esc_html__('disabled', 'wpgsi') . ")</i>";
+								$title .= "<br><span class='description'>" . esc_html__('Switched off', 'wpgsi') . "</span>";
 							}
-							echo "<tr><td><a href='" . esc_url(admin_url('admin.php?page=wpgsi&action=edit&id=' . absint($integration['IntegrationID']))) . "' style='text-decoration: none;'>" . $title . "</a></td><td>" . ($ok ? $yes : $no) . "</td><td>" . $details . "</td></tr>";
+							echo "<tr><td>" . $title . "</td><td>" . ($ok ? $yes : $no) . "</td><td>" . $details . "</td></tr>";
 						}
 					}
 				echo "</tbody>";
@@ -308,16 +339,20 @@ class Wpgsi_Settings {
     */
 	public function wpgsi_google_settings(){
 		# Delete Credential from option Table (Remove Credential link). Handled first, because it arrives without a credential POST
-		if(isset($_GET['deleteCredential'], $_GET['nonce']) && wp_verify_nonce($_GET['nonce'], 'wpgsi-google-nonce-delete')){
+		if(isset($_GET['deleteCredential'])){
+			# Capability + nonce
+			$this->common->wpgsi_verify_request('wpgsi-google-nonce-delete', array('nonce_field' => 'nonce'));
 			delete_option( "wpgsi_google_token");
 			delete_option( "wpgsi_google_credential");
-			wp_redirect( 'admin.php?page=wpgsi-settings&msg=success' );
+			wp_redirect( 'admin.php?page=wpgsi-settings&msg=removed' );
 			exit;
 		}
+		# Capability + nonce
+		$this->common->wpgsi_verify_request('wpgsi-google-nonce', array('nonce_field' => 'nonce'));
 		# check set or not
 		$credential = (isset( $_POST['credential']) && !empty($_POST['credential'])) ? json_decode(stripslashes($_POST['credential']), true) : false ;
-		# Check & Balance 
-		if($credential  &&  wp_verify_nonce( $_POST['nonce'], 'wpgsi-google-nonce')){
+		# Check & Balance
+		if($credential){
 			# check for vitals
 			if(isset($credential['private_key'], $credential['client_email'])){
 				# saving the Google Credentials on the site option
@@ -334,13 +369,13 @@ class Wpgsi_Settings {
 			} else {
 				# if credential vitals are empty or Missing
 				$this->common->wpgsi_log( get_class($this), __METHOD__, "703", "ERROR:  private_key or client_email is Not set !");
-				wp_redirect( 'admin.php?page=wpgsi-settings&msg=false' );
+				wp_redirect( 'admin.php?page=wpgsi-settings&msg=false_file' );
 				exit;
 			}
 		} else {
 			# if credential vitals are empty or Missing
 			$this->common->wpgsi_log( get_class($this), __METHOD__, "705", "ERROR: Something missing when you copied the key ! that not JSON.");
-			wp_redirect( 'admin.php?page=wpgsi-settings&msg=false' );
+			wp_redirect( 'admin.php?page=wpgsi-settings&msg=false_file' );
 			exit;
 		}
 		# redirecting

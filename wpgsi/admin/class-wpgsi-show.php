@@ -53,13 +53,13 @@ class Wpgsi_Show {
      * @var      object    $version    The current version of this plugin.
      */
     public $syncFrequency = array(
-        "manually"         => "sync Google sheet Manually",
-        "everyTwoHours"    => "Sync Google sheet every 2 hours",
-        "everyThreeHours"  => "Sync Google sheet every 3 hours",
-        "everyFiveHours"   => "Sync Google sheet every 5 hours",
-        "everySevenHours"  => "Sync Google sheet every 7 hours",
-        "everyTwelveHours" => "Sync Google sheet every 12 hours",
-        "everyDay"         => "Sync Google sheet every day",
+        "manually"         => "Only when I click \"Update now\"",
+        "everyTwoHours"    => "Every 2 hours",
+        "everyThreeHours"  => "Every 3 hours",
+        "everyFiveHours"   => "Every 5 hours",
+        "everySevenHours"  => "Every 7 hours",
+        "everyTwelveHours" => "Every 12 hours",
+        "everyDay"         => "Every day",
     );
 
     /**
@@ -94,53 +94,133 @@ class Wpgsi_Show {
      * @return 	   	array 	Integrations details.
      */
     public function wpgsi_show_enqueue_scripts() {
-        if ( get_current_screen()->id == 'spreadsheet-integrations_page_wpgsi-show' ) {
-            # Adding script
-            wp_register_script(
-                'vue',
-                plugin_dir_url( __FILE__ ) . 'js/vue.js',
-                '',
-                FALSE,
-                FALSE
-            );
-            # our custom js code
-            wp_enqueue_script(
-                'wpgsi-show',
-                plugin_dir_url( __FILE__ ) . 'js/wpgsi-show.js',
-                array('vue'),
-                '0.1',
-                TRUE
-            );
-            # check its edit or not
-            $selectedSpreadSheetWorkSheet = "";
-            # check and Balance
-            if ( isset( $_GET['action'], $_GET['id'] ) and ($_GET['action'] == 'edit' and is_numeric( $_GET['id'] )) ) {
-                # spreadsheetID
-                $spreadsheetID = get_post_meta( esc_html( $_GET['id'] ), 'spreadsheetID', true );
-                # getting sheet ID
-                $worksheetID = get_post_meta( esc_html( $_GET['id'] ), 'worksheetID', true );
-                # encoding
-                $selectedSpreadSheetWorkSheet = base64_encode( json_encode( [$spreadsheetID, $worksheetID] ) );
-            }
-            # getting google worksheetID
-            $showNumberOfRows = ( (isset( $_GET['action'], $_GET['id'] ) and get_post_meta( esc_html( $_GET['id'] ), 'worksheetID', true )) ? get_post_meta( esc_html( $_GET['id'] ), 'showNumberOfRows', true ) : 10 );
-            # getting google sheet  syncFrequency
-            $syncFrequency = ( (isset( $_GET['action'], $_GET['id'] ) and get_post_meta( esc_html( $_GET['id'] ), 'syncFrequency', true )) ? get_post_meta( esc_html( $_GET['id'] ), 'syncFrequency', true ) : 'manually' );
-            #
-            $disableColumns = ( (isset( $_GET['action'], $_GET['id'] ) and get_post_meta( esc_html( $_GET['id'] ), 'disableColumns', true )) ? get_post_meta( esc_html( $_GET['id'] ), 'disableColumns', true ) : "" );
-            # Preparing data to send on the Frontend
-            $showData = array(
-                "googleSheetsDetails"          => ( $this->googleSheet->wpgsi_spreadsheetsAndWorksheets()[0] ? json_encode( $this->googleSheet->wpgsi_spreadsheetsAndWorksheets()[1] ) : '[0, "ERROR: Hmm error"]' ),
-                "selectedSpreadSheetWorkSheet" => $selectedSpreadSheetWorkSheet,
-                "showNumberOfRows"             => $showNumberOfRows,
-                "syncFrequency"                => $syncFrequency,
-                "disableColumns"               => $disableColumns,
-                "wpgsiAJAXurl"                 => admin_url( 'admin-ajax.php' ),
-                'nonce'                        => wp_create_nonce( 'wpgsi_show_nonce' ),
-            );
-            # Localizing data
-            wp_localize_script( 'wpgsi-show', 'showData', $showData );
+        # Only the new / edit page has the Vue app and needs the list of spreadsheets from Google
+        $action = ( (isset( $_GET['action'] ) and is_string( $_GET['action'] )) ? $_GET['action'] : '' );
+        if ( !isset( $_GET['page'] ) or $_GET['page'] !== 'wpgsi-show' or !in_array( $action, array('new', 'edit'), TRUE ) ) {
+            return;
         }
+        $url = plugin_dir_url( __FILE__ ) . 'js/';
+        wp_register_script(
+            'vue',
+            $url . 'vue.js',
+            '',
+            FALSE,
+            FALSE
+        );
+        wp_register_script(
+            'wpgsi-table-core',
+            $url . 'wpgsi-table-core.js',
+            array(),
+            $this->version,
+            TRUE
+        );
+        wp_register_script(
+            'wpgsi-form-core',
+            $url . 'wpgsi-form-core.js',
+            array(),
+            $this->version . '.' . filemtime( plugin_dir_path( __FILE__ ) . 'js/wpgsi-form-core.js' ),
+            TRUE
+        );
+        wp_enqueue_script(
+            'wpgsi-show',
+            $url . 'wpgsi-show.js',
+            array('vue', 'wpgsi-table-core', 'wpgsi-form-core'),
+            $this->version . '.' . filemtime( plugin_dir_path( __FILE__ ) . 'js/wpgsi-show.js' ),
+            TRUE
+        );
+        # What is saved now, on the edit page
+        $saved = array(
+            'name'             => '',
+            'spreadsheetID'    => '',
+            'spreadsheetName'  => '',
+            'worksheetID'      => '',
+            'worksheetName'    => '',
+            'showNumberOfRows' => 10,
+            'syncFrequency'    => 'manually',
+            'disableColumns'   => array(),
+        );
+        $show = ( ($action === 'edit' and isset( $_GET['id'] )) ? get_post( absint( $_GET['id'] ) ) : NULL );
+        if ( $show and Wpgsi_Rules::post_type_is( $show->post_type, 'wpgsiShow' ) ) {
+            $saved['name'] = ( $show->post_title === self::OLD_NAME ? '' : $show->post_title );
+            foreach ( array(
+                'spreadsheetID',
+                'spreadsheetName',
+                'worksheetID',
+                'worksheetName'
+            ) as $key ) {
+                $saved[$key] = (string) get_post_meta( $show->ID, $key, true );
+            }
+            $saved['showNumberOfRows'] = $this->wpgsi_rows_per_page( get_post_meta( $show->ID, 'showNumberOfRows', true ) );
+            $saved['syncFrequency'] = $this->wpgsi_frequency( get_post_meta( $show->ID, 'syncFrequency', true ) );
+            $saved['disableColumns'] = $this->wpgsi_hidden_columns( $show->ID );
+        }
+        $list = $this->googleSheet->wpgsi_spreadsheetsAndWorksheets();
+        wp_localize_script( 'wpgsi-show', 'showData', array(
+            'googleSheetsDetails' => json_encode( ( $list[0] ? $list[1] : array() ) ),
+            'error'               => ( $list[0] ? '' : __( 'Your spreadsheets could not be loaded from Google. Check the connection on the Settings page, then use "Refresh list".', 'wpgsi' ) ),
+            'saved'               => $saved,
+            'wpgsiAJAXurl'        => admin_url( 'admin-ajax.php' ),
+            'nonce'               => wp_create_nonce( 'wpgsi_show_nonce' ),
+            'text'                => array(
+                'loading'         => __( 'Loading from Google…', 'wpgsi' ),
+                'refreshing'      => __( 'Asking Google for your spreadsheets…', 'wpgsi' ),
+                'refreshed'       => __( 'The list is up to date.', 'wpgsi' ),
+                'failed'          => __( 'Request failed. Please try again.', 'wpgsi' ),
+                'needSpreadsheet' => __( 'Choose a spreadsheet first.', 'wpgsi' ),
+                'needTab'         => __( 'Choose a tab first.', 'wpgsi' ),
+                'oneColumn'       => __( 'At least one column must stay.', 'wpgsi' ),
+                'hide'            => __( 'Hide', 'wpgsi' ),
+                'show'            => __( 'Show', 'wpgsi' ),
+                'showing'         => __( 'Rows %1$s to %2$s of %3$s', 'wpgsi' ),
+                'sameName'        => __( 'ID ends with %s', 'wpgsi' ),
+            ),
+        ) );
+    }
+
+    /**
+     * Every sheet table had this title before 3.9.0, when tables could not be named.
+     * @since    3.9.0
+     */
+    const OLD_NAME = 'WPGSI SHOW';
+
+    /**
+     * The name of a sheet table in lists. Without its own name: "Spreadsheet – Tab".
+     * @since    3.9.0
+     * @param    WP_Post    $show
+     * @return   string     Not escaped.
+     */
+    public static function wpgsi_show_name( $show ) {
+        $name = trim( (string) $show->post_title );
+        if ( $name !== '' and $name !== self::OLD_NAME ) {
+            return $name;
+        }
+        $name = trim( get_post_meta( $show->ID, 'spreadsheetName', true ) . ' – ' . get_post_meta( $show->ID, 'worksheetName', true ), ' –' );
+        return ( $name !== '' ? $name : __( 'Sheet table', 'wpgsi' ) );
+    }
+
+    /**
+     * Columns left out on the site as a list of numbers (0 is column A). Professional.
+     * @since    3.9.0
+     */
+    private function wpgsi_hidden_columns( $showID ) {
+        return array();
+    }
+
+    # One of the offered numbers of rows, 10 when it is something else
+    private function wpgsi_rows_per_page( $value ) {
+        return ( in_array( (int) $value, array(
+            5,
+            10,
+            25,
+            50,
+            75,
+            100
+        ), TRUE ) ? (int) $value : 10 );
+    }
+
+    # A known update frequency, "manually" when it is something else
+    private function wpgsi_frequency( $value ) {
+        return ( (is_string( $value ) and isset( $this->syncFrequency[$value] )) ? $value : 'manually' );
     }
 
     /**
@@ -161,14 +241,26 @@ class Wpgsi_Show {
      * @return 	   	array 	Integrations details.
      */
     public function wpgsi_show_menu() {
-        add_submenu_page(
+        $hook = add_submenu_page(
             'wpgsi',
-            __( 'Show Google Sheet as a table in Post or Page', 'wpgsi' ),
-            __( 'Show Google Sheet as a table in Post or Page', 'wpgsi' ),
+            __( 'Sheet tables', 'wpgsi' ),
+            __( 'Sheet tables', 'wpgsi' ),
             'manage_options',
             'wpgsi-show',
             array($this, 'wpgsi_show_view')
         );
+        add_action( 'load-' . $hook, array($this, 'wpgsi_show_early_actions') );
+    }
+
+    /**
+     * Delete, on / off and "Update now" redirect, so they must run before WordPress prints the page.
+     * wpgsi_show_view() checks the permission and ends the request.
+     * @since    3.9.0
+     */
+    public function wpgsi_show_early_actions() {
+        if ( isset( $_GET['action'] ) and in_array( $_GET['action'], array('delete', 'status', 'sync'), TRUE ) and !empty( $_GET['id'] ) ) {
+            $this->wpgsi_show_view();
+        }
     }
 
     /**
@@ -216,16 +308,16 @@ class Wpgsi_Show {
                         'id'        => $id,
                     ) );
                     # Delete the custom show post
-                    wp_delete_post( $id );
+                    $deleted = wp_delete_post( $id );
                     # keep a log
                     $this->common->wpgsi_log(
                         get_class( $this ),
                         __METHOD__,
-                        "200",
-                        "SUCCESS: WPGSI a table show is deleted. ID " . $id
+                        ( $deleted ? "200" : "904" ),
+                        (( $deleted ? "SUCCESS: sheet table deleted. ID " : "ERROR: sheet table could not be deleted. ID " )) . $id
                     );
                     # redirecting
-                    wp_redirect( admin_url( 'admin.php?page=wpgsi-show&msg=success' ) );
+                    wp_redirect( admin_url( 'admin.php?page=wpgsi-show&msg=' . (( $deleted ? 'deleted' : 'fail' )) ) );
                     exit;
                 } else {
                     if ( $action == 'status' and !empty( $id ) ) {
@@ -234,27 +326,24 @@ class Wpgsi_Show {
                             'post_type' => 'wpgsiShow',
                             'id'        => $id,
                         ) );
-                        # check the Post type status
-                        if ( get_post( $id )->post_status == 'publish' ) {
-                            $post = array(
-                                'ID'          => $id,
-                                'post_status' => 'pending',
-                            );
-                        } else {
-                            $post = array(
-                                'ID'          => $id,
-                                'post_status' => 'publish',
-                            );
-                        }
+                        # Only the status changes. wp_update_post() would also save the sheet data again and could damage it.
+                        global $wpdb;
+                        $turnOn = get_post_status( $id ) !== 'publish';
+                        $saved = $wpdb->update( $wpdb->posts, array(
+                            'post_status' => ( $turnOn ? 'publish' : 'pending' ),
+                        ), array(
+                            'ID' => $id,
+                        ) );
+                        clean_post_cache( $id );
                         # Keeping Log
                         $this->common->wpgsi_log(
                             get_class( $this ),
                             __METHOD__,
-                            "200",
-                            "SUCCESS: ID " . $id . " display status  change to ." . get_post( $id )->post_status
+                            ( $saved ? "200" : "904" ),
+                            ( $saved ? "SUCCESS: sheet table " . $id . " switched " . (( $turnOn ? "on." : "off." )) : "ERROR: sheet table " . $id . " could not be switched on or off." )
                         );
                         # redirect
-                        ( wp_update_post( $post ) ? wp_redirect( admin_url( 'admin.php?page=wpgsi-show&msg=success' ) ) : wp_redirect( admin_url( '/admin.php?page=wpgsi-show&msg=fail' ) ) );
+                        wp_redirect( admin_url( 'admin.php?page=wpgsi-show&msg=' . (( $saved ? ( $turnOn ? 'enabled' : 'disabled' ) : 'fail' )) ) );
                         exit;
                     } else {
                         if ( $action == 'sync' and !empty( $id ) ) {
@@ -266,9 +355,9 @@ class Wpgsi_Show {
                             # getting spreadsheet ID
                             $spreadsheetID = sanitize_text_field( get_post_meta( $id, 'spreadsheetID', true ) );
                             # getting worksheet Name
-                            $worksheetName = strip_tags( get_post_meta( $id, 'worksheetName', true ) );
+                            $worksheetName = (string) get_post_meta( $id, 'worksheetName', true );
                             # getting disable Columns
-                            $disableColumns = array();
+                            $disableColumns = $this->wpgsi_hidden_columns( $id );
                             # Get the Google  Sheet ID and worksheet name
                             if ( empty( $spreadsheetID ) or empty( $worksheetName ) ) {
                                 # keeping log
@@ -316,7 +405,7 @@ class Wpgsi_Show {
                                     "SUCCESS: Google sheet is synced of ID {$id}"
                                 );
                                 # redirect depends on returns . update the last update number
-                                wp_redirect( admin_url( 'admin.php?page=wpgsi-show&msg=success' ) );
+                                wp_redirect( admin_url( 'admin.php?page=wpgsi-show&msg=synced' ) );
                                 exit;
                             } else {
                                 # keeping log
@@ -331,18 +420,7 @@ class Wpgsi_Show {
                                 exit;
                             }
                         } else {
-                            # notification
-                            $credential = get_option( 'wpgsi_google_credential', FALSE );
-                            # Creating view Page layout
-                            echo "<div class='wrap'>";
-                            # if credentials is empty; Show this message to create credential.
-                            if ( !$credential ) {
-                                echo "<div class='notice notice-warning inline'>";
-                                echo "<p> Please integrate Google APIs & Service Account before creating new connection. Get <code><b><a href=" . admin_url( 'admin.php?page=wpgsi-settings&action=service-account-help' ) . " style='text-decoration: none;'> step-by-step</a></b></code> help. This plugin will not work without Google APIs & Service Account. </p>";
-                                echo "</div>";
-                            }
-                            echo "</div>";
-                            # for show landing page !
+                            # The list of sheet tables
                             require_once plugin_dir_path( dirname( __FILE__ ) ) . 'admin/partials/wpgsi-showClass-landingView.php';
                         }
                     }
@@ -358,29 +436,44 @@ class Wpgsi_Show {
      * @return 	   	array 	Integrations details.
      */
     public function wpgsi_save_google_show() {
-        # check set or not
-        $spreadsheetID = ( isset( $_POST['spreadsheetID'] ) && !empty( $_POST['spreadsheetID'] ) ? sanitize_text_field( $_POST['spreadsheetID'] ) : false );
-        $spreadsheetName = ( isset( $_POST['spreadsheetName'] ) && !empty( $_POST['spreadsheetName'] ) ? sanitize_text_field( $_POST['spreadsheetName'] ) : false );
-        $worksheetID = ( isset( $_POST['worksheetID'] ) && !is_null( $_POST['worksheetID'] ) ? sanitize_text_field( $_POST['worksheetID'] ) : false );
-        $worksheetName = ( isset( $_POST['worksheetName'] ) && !empty( $_POST['worksheetName'] ) ? strip_tags( $_POST['worksheetName'] ) : false );
-        $showNumberOfRows = ( isset( $_POST['showNumberOfRows'] ) && !empty( $_POST['showNumberOfRows'] ) ? sanitize_text_field( $_POST['showNumberOfRows'] ) : 10 );
-        $syncFrequency = ( isset( $_POST['syncFrequency'] ) && !empty( $_POST['syncFrequency'] ) ? sanitize_text_field( $_POST['syncFrequency'] ) : 'manually' );
-        $editID = ( isset( $_POST['editID'] ) && !empty( $_POST['editID'] ) ? sanitize_text_field( $_POST['editID'] ) : false );
+        # Capability + nonce; an edit must also target a wpgsiShow post, never an arbitrary post or page
+        $editID = ( empty( $_POST['editID'] ) ? false : absint( $_POST['editID'] ) );
+        $verify = array(
+            'nonce_field' => 'nonce',
+        );
+        if ( $editID !== false ) {
+            $verify['post_type'] = 'wpgsiShow';
+            $verify['id'] = $editID;
+        }
+        $this->common->wpgsi_verify_request( 'wpgsi-googleShow-nonce', $verify );
+        # User needs these capabilities too: publish_posts, publish_pages, edit_posts, edit_others_posts
+        if ( !(current_user_can( 'administrator' ) && current_user_can( 'publish_posts' ) && current_user_can( 'publish_pages' ) && current_user_can( 'edit_posts' ) && current_user_can( 'edit_others_posts' )) ) {
+            wp_die( esc_html__( 'You do not have permission to do this.', 'wpgsi' ), 403 );
+        }
+        # The names of a spreadsheet and a tab can have any character, so they are only cleaned of line breaks and escaped when shown
+        $post = array();
+        foreach ( array(
+            'tableName',
+            'spreadsheetID',
+            'spreadsheetName',
+            'worksheetID',
+            'worksheetName',
+            'showNumberOfRows',
+            'syncFrequency',
+            'disableColumns'
+        ) as $key ) {
+            $post[$key] = ( isset( $_POST[$key] ) ? Wpgsi_Rules::clean_cell( wp_unslash( $_POST[$key] ) ) : '' );
+        }
+        $spreadsheetID = sanitize_text_field( $post['spreadsheetID'] );
+        $spreadsheetName = $post['spreadsheetName'];
+        $worksheetID = sanitize_text_field( $post['worksheetID'] );
+        $worksheetName = $post['worksheetName'];
+        $showNumberOfRows = $this->wpgsi_rows_per_page( $post['showNumberOfRows'] );
+        $syncFrequency = $this->wpgsi_frequency( $post['syncFrequency'] );
+        $tableName = sanitize_text_field( $post['tableName'] );
+        $tableName = ( $tableName !== '' ? $tableName : trim( $spreadsheetName . ' – ' . $worksheetName, ' –' ) );
         # empty Holder
         $disableColumns = array();
-        # checking nonce
-        if ( !wp_verify_nonce( $_POST['nonce'], 'wpgsi-googleShow-nonce' ) ) {
-            # keeping log
-            $this->common->wpgsi_log(
-                get_class( $this ),
-                __METHOD__,
-                "904",
-                "ERROR: Nonce Verification Failed."
-            );
-            # redirecting
-            wp_redirect( 'admin.php?page=wpgsi-show&msg=nonceVerificationFailed' );
-            exit;
-        }
         # checking spreadsheet or work sheet is empty or not;
         if ( !$spreadsheetID ) {
             # keeping log
@@ -395,7 +488,7 @@ class Wpgsi_Show {
             exit;
         }
         # checking spreadsheet or work sheet is empty or not;
-        if ( !$spreadsheetName ) {
+        if ( $spreadsheetName === '' ) {
             # keeping log
             $this->common->wpgsi_log(
                 get_class( $this ),
@@ -408,7 +501,7 @@ class Wpgsi_Show {
             exit;
         }
         # checking spreadsheet or work sheet is empty or not;
-        if ( is_null( $worksheetID ) ) {
+        if ( $worksheetID === '' ) {
             # keeping log
             $this->common->wpgsi_log(
                 get_class( $this ),
@@ -421,7 +514,7 @@ class Wpgsi_Show {
             exit;
         }
         # checking spreadsheet or work sheet is empty or not;
-        if ( !$worksheetName ) {
+        if ( $worksheetName === '' ) {
             # keeping log
             $this->common->wpgsi_log(
                 get_class( $this ),
@@ -433,80 +526,65 @@ class Wpgsi_Show {
             wp_redirect( 'admin.php?page=wpgsi-show&msg=worksheetName' );
             exit;
         }
-        // Check user capabilities, to access the routes user need those capabilities ; publish_posts, publish_pages, edit_posts, edit_others_posts
-        if ( function_exists( 'current_user_can' ) && current_user_can( 'administrator' ) && current_user_can( 'publish_posts' ) && current_user_can( 'publish_pages' ) && current_user_can( 'edit_posts' ) && current_user_can( 'edit_others_posts' ) ) {
-            # getting sheet data
-            $googleWorksheetData = $this->googleSheet->wpgsi_googleWorksheetData( $worksheetName, $spreadsheetID, $disableColumns );
-            # save the settings,  Inserting or update into the DB
-            if ( $editID ) {
-                # this is the edit part
-                $r = wp_update_post( array(
-                    'ID'            => $editID,
-                    'post_title'    => 'WPGSI SHOW',
-                    'post_content'  => ( ($googleWorksheetData[0] and !empty( $googleWorksheetData[1] )) ? addslashes( json_encode( $googleWorksheetData[1] ) ) : "" ),
-                    'post_excerpt'  => "",
-                    'post_modified' => current_time( 'mysql' ),
-                    'post_status'   => 'publish',
-                    'post_type'     => 'wpgsiShow',
-                    'meta_input'    => array(
-                        'spreadsheetID'    => $spreadsheetID,
-                        'spreadsheetName'  => $spreadsheetName,
-                        'worksheetID'      => $worksheetID,
-                        'worksheetName'    => $worksheetName,
-                        'showNumberOfRows' => $showNumberOfRows,
-                        'syncFrequency'    => $syncFrequency,
-                        'disableColumns'   => $disableColumns,
-                        'lastSyncTime'     => $this->site_date_time(),
-                    ),
-                ) );
-            } else {
-                # this is the new part
-                $r = wp_insert_post( array(
-                    'post_title'    => 'WPGSI SHOW',
-                    'post_content'  => ( ($googleWorksheetData[0] and !empty( $googleWorksheetData[1] )) ? addslashes( json_encode( $googleWorksheetData[1] ) ) : "" ),
-                    'post_excerpt'  => "",
-                    'post_modified' => current_time( 'mysql' ),
-                    'post_status'   => 'publish',
-                    'post_type'     => 'wpgsiShow',
-                    'meta_input'    => array(
-                        'spreadsheetID'    => $spreadsheetID,
-                        'spreadsheetName'  => $spreadsheetName,
-                        'worksheetID'      => $worksheetID,
-                        'worksheetName'    => $worksheetName,
-                        'showNumberOfRows' => $showNumberOfRows,
-                        'syncFrequency'    => $syncFrequency,
-                        'disableColumns'   => $disableColumns,
-                        'lastSyncTime'     => $this->site_date_time(),
-                    ),
-                ) );
-            }
-            # redirect by response s
-            if ( $r ) {
-                # keeping log
-                $this->common->wpgsi_log(
-                    get_class( $this ),
-                    __METHOD__,
-                    "200",
-                    "SUCCESS: new sheet show saved."
-                );
-                # redirecting
-                wp_redirect( 'admin.php?page=wpgsi-show&msg=success' );
-                exit;
-            } else {
-                # keeping log
-                $this->common->wpgsi_log(
-                    get_class( $this ),
-                    __METHOD__,
-                    "909",
-                    "ERROR: new sheet show saved error."
-                );
-                # redirecting
-                wp_redirect( 'admin.php?page=wpgsi-show&msg=error' );
-                exit;
-            }
-        } else {
-            echo "<h3>To Access those endpoints you need, publish_posts, publish_pages, edit_posts, edit_others_posts capabilities & current_user_can func.</h3>";
+        # getting sheet data
+        $googleWorksheetData = $this->googleSheet->wpgsi_googleWorksheetData( $worksheetName, $spreadsheetID, $disableColumns );
+        $hasData = ($googleWorksheetData[0] and !empty( $googleWorksheetData[1] ));
+        # Never replace the data visitors see now with nothing
+        if ( $editID and !$hasData ) {
+            $this->common->wpgsi_log(
+                get_class( $this ),
+                __METHOD__,
+                "902",
+                "ERROR: Google sheet is empty or returning false."
+            );
+            wp_redirect( admin_url( 'admin.php?page=wpgsi-show&msg=googleWorksheetDataError' ) );
+            exit;
         }
+        $show = array(
+            'post_title'    => wp_slash( $tableName ),
+            'post_content'  => ( $hasData ? wp_slash( json_encode( $googleWorksheetData[1] ) ) : "" ),
+            'post_excerpt'  => "",
+            'post_modified' => current_time( 'mysql' ),
+            'post_type'     => 'wpgsiShow',
+            'meta_input'    => array(
+                'spreadsheetID'    => $spreadsheetID,
+                'spreadsheetName'  => wp_slash( $spreadsheetName ),
+                'worksheetID'      => $worksheetID,
+                'worksheetName'    => wp_slash( $worksheetName ),
+                'showNumberOfRows' => $showNumberOfRows,
+                'syncFrequency'    => $syncFrequency,
+                'disableColumns'   => $disableColumns,
+                'lastSyncTime'     => ( $hasData ? $this->site_date_time() : '' ),
+            ),
+        );
+        # A table that is switched off stays off when it is edited
+        $r = ( $editID ? wp_update_post( array(
+            'ID' => $editID,
+        ) + $show ) : wp_insert_post( array(
+            'post_status' => 'publish',
+        ) + $show ) );
+        if ( $r ) {
+            # keeping log
+            $this->common->wpgsi_log(
+                get_class( $this ),
+                __METHOD__,
+                "200",
+                "SUCCESS: sheet table saved. ID " . $r
+            );
+            # redirecting
+            wp_redirect( admin_url( 'admin.php?page=wpgsi-show&msg=' . (( $hasData ? 'success' : 'saved_empty' )) ) );
+            exit;
+        }
+        # keeping log
+        $this->common->wpgsi_log(
+            get_class( $this ),
+            __METHOD__,
+            "909",
+            "ERROR: new sheet show saved error."
+        );
+        # redirecting
+        wp_redirect( admin_url( 'admin.php?page=wpgsi-show&msg=error' ) );
+        exit;
     }
 
     /**
@@ -620,7 +698,7 @@ class Wpgsi_Show {
         ) ) as $show ) {
             $options[] = array(
                 'value' => $show->ID,
-                'label' => '#' . $show->ID . ' ' . (( $show->post_title ? $show->post_title : __( 'Sheet table', 'wpgsi' ) )),
+                'label' => self::wpgsi_show_name( $show ) . ' (#' . $show->ID . ')',
             );
         }
         return $options;
@@ -643,7 +721,7 @@ class Wpgsi_Show {
         ), $atts, 'wpgsi' );
         #
         if ( empty( $a['id'] ) or !is_numeric( $a['id'] ) ) {
-            return "SORRY, you didn't passed any show id. Please set a show number.";
+            return $this->wpgsi_owner_message( __( 'This shortcode has no ID. Copy the shortcode again from Spreadsheet Integrations > Sheet tables.', 'wpgsi' ) );
         }
         # getting post data
         $showPost = get_post( $a['id'] );
@@ -656,7 +734,7 @@ class Wpgsi_Show {
                 "910",
                 "ERROR: No show on this id in the database."
             );
-            return;
+            return $this->wpgsi_owner_message( __( 'This sheet table does not exist any more.', 'wpgsi' ) );
         }
         # if post status is disable aka not publish than return empty
         if ( $showPost->post_status != 'publish' ) {
@@ -668,19 +746,7 @@ class Wpgsi_Show {
                 "ERROR: google sheet table is not published."
             );
             # displaying to page or Post content
-            return "SORRY, google sheet table is not published.";
-        }
-        # if post is empty
-        if ( !isset( $showPost->ID ) ) {
-            # keeping log
-            $this->common->wpgsi_log(
-                get_class( $this ),
-                __METHOD__,
-                "912",
-                "ERROR: no post on this id, Please provide the valid Post ID."
-            );
-            # displaying to page or Post content
-            return "SORRY, no post on this id, Please provide the valid Post ID.";
+            return $this->wpgsi_owner_message( __( 'This sheet table is switched off. Switch it on under Spreadsheet Integrations > Sheet tables.', 'wpgsi' ) );
         }
         # getting  showNumberOfRows
         $showNumberOfRows = absint( get_post_meta( $showPost->ID, 'showNumberOfRows', true ) );
@@ -688,11 +754,31 @@ class Wpgsi_Show {
         $googleSheetData = json_decode( $showPost->post_content, TRUE );
         # check and Balance
         if ( !is_array( $googleSheetData ) or empty( $googleSheetData ) ) {
-            return "SORRY, google sheet is empty in the site caching or JSON conversion error.";
+            return $this->wpgsi_owner_message( __( 'This sheet table has no data yet. Use "Update now" under Spreadsheet Integrations > Sheet tables.', 'wpgsi' ) );
         }
         # Professional: pick columns, filter rows, cards or list layout
         $layout = 'table';
         return $this->wpgsi_render_sheet( $googleSheetData, ( $showNumberOfRows ? $showNumberOfRows : 25 ), $layout );
+    }
+
+    /**
+     * Escaped address of a script or style in admin/. It changes with the file: the markup and an old script
+     * from the browser cache do not fit together, and the table would stay empty.
+     * @since    3.9.0
+     */
+    private function wpgsi_file_url( $file ) {
+        return esc_url( plugin_dir_url( __FILE__ ) . $file . '?ver=' . $this->version . '.' . filemtime( plugin_dir_path( __FILE__ ) . $file ) );
+    }
+
+    /**
+     * Why a table is not shown. Only for people who can fix it; visitors see nothing.
+     * @since    3.9.0
+     */
+    private function wpgsi_owner_message( $text ) {
+        if ( !current_user_can( 'manage_options' ) ) {
+            return '';
+        }
+        return '<p><em>' . esc_html( $text ) . ' ' . esc_html__( '(Only administrators see this message.)', 'wpgsi' ) . '</em></p>';
     }
 
     /**
@@ -711,15 +797,15 @@ class Wpgsi_Show {
         $html = '';
         # Scripts and styles only once per page
         if ( $instance === 1 ) {
-            $html .= '<link rel="stylesheet" type="text/css" href="' . esc_url( plugin_dir_url( __FILE__ ) . 'css/wpgsi-show-frontend.css?ver=' . $this->version ) . '">';
+            $html .= '<link rel="stylesheet" type="text/css" href="' . $this->wpgsi_file_url( 'css/wpgsi-show-frontend.css' ) . '">';
             $html .= '<script type="text/javascript" src="' . esc_url( plugin_dir_url( __FILE__ ) . 'js/vue.min.js' ) . '"></script>';
-            $html .= '<script type="text/javascript" src="' . esc_url( plugin_dir_url( __FILE__ ) . 'js/wpgsi-table-core.js?ver=' . $this->version ) . '"></script>';
+            $html .= '<script type="text/javascript" src="' . $this->wpgsi_file_url( 'js/wpgsi-table-core.js' ) . '"></script>';
         }
         $html .= '<div class="wpgsi-show wpgsi-layout-' . esc_attr( $layout ) . '" id="' . esc_attr( $elementId ) . '">';
         # Toolbar: rows per page, sort (cards & list), search
         $html .= '<div class="wpgsi-toolbar">';
         $html .= '<span>';
-        $html .= '<select v-model.number="perPage" class="wpgsi-input" aria-label="' . esc_attr__( 'Rows per page', 'wpgsi' ) . '">';
+        $html .= esc_html__( 'Rows:', 'wpgsi' ) . ' <select v-model.number="perPage" class="wpgsi-input" aria-label="' . esc_attr__( 'Rows per page', 'wpgsi' ) . '">';
         foreach ( array(
             5,
             10,
@@ -739,13 +825,13 @@ class Wpgsi_Show {
             $html .= '<a href="#" class="wpgsi-sort" @click.prevent="toggleDirection()" v-if="isSorted" v-text="sortArrow"></a>';
         }
         $html .= '</span>';
-        $html .= '<span>' . esc_html__( 'Search:', 'wpgsi' ) . ' <input type="search" v-model="search" class="wpgsi-input"></span>';
+        $html .= '<input type="search" v-model="search" class="wpgsi-input wpgsi-search" placeholder="' . esc_attr__( 'Search', 'wpgsi' ) . '" aria-label="' . esc_attr__( 'Search', 'wpgsi' ) . '">';
         $html .= '</div>';
         # Rows
         if ( $layout === 'cards' ) {
             $html .= '<div class="wpgsi-cards">';
             $html .= '<div class="wpgsi-card" v-for="row in pageInfo.rows">';
-            $html .= '<div class="wpgsi-card-row" v-for="(title, column) in titles"><span class="wpgsi-card-label" v-html="title"></span><span v-html="cell(row, column)"></span></div>';
+            $html .= '<div class="wpgsi-card-row" v-for="(title, column) in titles" v-if="hasValue(row, column)"><span class="wpgsi-card-label" v-html="title"></span><span v-html="cell(row, column)"></span></div>';
             $html .= '</div>';
             $html .= '</div>';
         } elseif ( $layout === 'list' ) {
@@ -756,7 +842,7 @@ class Wpgsi_Show {
             $html .= '<div style="overflow-x: auto;">';
             $html .= '<table class="wpgsi-table">';
             $html .= '<thead><tr><th v-for="(title, column) in titles" class="wpgsi-sortable" @click="sortBy(column)"><span v-html="title"></span> <span class="wpgsi-sort" v-if="sortColumn === column" v-text="sortArrow"></span></th></tr></thead>';
-            $html .= '<tbody><tr v-for="row in pageInfo.rows"><td v-for="(title, column) in titles" v-html="cell(row, column)"></td></tr></tbody>';
+            $html .= '<tbody><tr v-for="row in pageInfo.rows"><td v-for="(title, column) in titles" :class="cellClass(row, column)" v-html="cell(row, column)"></td></tr></tbody>';
             $html .= '</table>';
             $html .= '</div>';
         }
@@ -764,12 +850,12 @@ class Wpgsi_Show {
         # Footer: showing x to y, previous / next
         $html .= '<div class="wpgsi-footer">';
         $html .= '<span v-html="navText"></span>';
-        $html .= '<span class="wpgsi-pager"><a href="#" @click.prevent="previous()">&lsaquo; ' . esc_html__( 'Previous', 'wpgsi' ) . '</a> &nbsp;|&nbsp; <a href="#" @click.prevent="next()">' . esc_html__( 'Next', 'wpgsi' ) . ' &rsaquo;</a></span>';
+        $html .= '<span class="wpgsi-pager" v-if="hasPages"><a href="#" :class="previousClass" @click.prevent="previous()">&lsaquo; ' . esc_html__( 'Previous', 'wpgsi' ) . '</a> &nbsp;|&nbsp; <a href="#" :class="nextClass" @click.prevent="next()">' . esc_html__( 'Next', 'wpgsi' ) . ' &rsaquo;</a></span>';
         $html .= '</div>';
         $html .= '</div>';
         # Data as JSON (safe inside a script tag), then the table script for this instance
         $html .= '<script type="application/json" id="' . esc_attr( $elementId ) . '-data">' . wp_json_encode( array_values( $rows ), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT ) . '</script>';
-        $html .= '<script type="text/javascript" data-wpgsi="' . esc_attr( $elementId ) . '" data-rows="' . absint( $perPage ) . '" src="' . esc_url( plugin_dir_url( __FILE__ ) . 'js/wpgsi-show-frontend.js?ver=' . $this->version ) . '"></script>';
+        $html .= '<script type="text/javascript" data-wpgsi="' . esc_attr( $elementId ) . '" data-rows="' . absint( $perPage ) . '" data-showing="' . esc_attr__( 'Showing %1$s to %2$s of %3$s rows', 'wpgsi' ) . '" src="' . $this->wpgsi_file_url( 'js/wpgsi-show-frontend.js' ) . '"></script>';
         return $html;
     }
 
@@ -779,19 +865,11 @@ class Wpgsi_Show {
      * @return 	 array 	Integrations details.
      */
     public function wpgsi_ajaxWorksheetData() {
-        # checking nonce
-        if ( !wp_verify_nonce( $_POST['nonce'], 'wpgsi_show_nonce' ) ) {
-            # keeping log
-            $this->common->wpgsi_log(
-                get_class( $this ),
-                __METHOD__,
-                "913",
-                "ERROR: Nonce Verification Failed."
-            );
-            # printing to js console
-            echo json_encode( [0, 'ERROR: Nonce Verification Failed.'] );
-            exit;
-        }
+        # Capability + nonce
+        $this->common->wpgsi_verify_request( 'wpgsi_show_nonce', array(
+            'nonce_field' => 'nonce',
+            'ajax'        => TRUE,
+        ) );
         # spreadsheetID is set and empty check
         if ( !isset( $_POST['spreadsheetID'] ) or empty( $_POST['spreadsheetID'] ) ) {
             # keeping log
@@ -801,9 +879,7 @@ class Wpgsi_Show {
                 "914",
                 "ERROR: spreadsheetID is not set or empty."
             );
-            # printing to js console
-            echo json_encode( [0, 'ERROR: spreadsheetID is not set or empty.'] );
-            exit;
+            wp_send_json( array(FALSE, __( 'Choose a spreadsheet first.', 'wpgsi' )) );
         }
         # worksheetID is set and empty check
         if ( !isset( $_POST['worksheetName'] ) or empty( $_POST['worksheetName'] ) ) {
@@ -814,25 +890,20 @@ class Wpgsi_Show {
                 "915",
                 "ERROR: worksheetName is not set or empty."
             );
-            # printing to js console
-            echo json_encode( [0, 'ERROR: worksheetName is not set or empty.'] );
-            exit;
+            wp_send_json( array(FALSE, __( 'Choose a tab first.', 'wpgsi' )) );
         }
-        # worksheetName || used strip_tags so that whitespace remain not removed
-        $worksheetName = strip_tags( $_POST['worksheetName'] );
+        # A tab name can have any character
+        $worksheetName = Wpgsi_Rules::clean_cell( wp_unslash( $_POST['worksheetName'] ) );
         # spreadsheetID
-        $spreadsheetID = sanitize_text_field( $_POST['spreadsheetID'] );
+        $spreadsheetID = sanitize_text_field( wp_unslash( $_POST['spreadsheetID'] ) );
         # getting data
         $googleWorksheetData = $this->googleSheet->wpgsi_googleWorksheetData( $worksheetName, $spreadsheetID );
         # check balance  is not true or is empty
-        if ( !$googleWorksheetData[0] or empty( $worksheetName[1] ) ) {
-            # printing to js console
-            echo json_encode( [0, 'ERROR: wpgsi_googleWorksheetData is returning false.'] );
-            exit;
+        if ( !$googleWorksheetData[0] or empty( $googleWorksheetData[1] ) ) {
+            wp_send_json( array(FALSE, __( 'Google sent no data. Check that the tab is not empty and that the spreadsheet is still shared with your service account.', 'wpgsi' )) );
         }
         # sending data to the frontend
-        print_r( json_encode( $googleWorksheetData, TRUE ) );
-        exit;
+        wp_send_json( array(TRUE, array_values( $googleWorksheetData[1] )) );
     }
 
     /**
@@ -979,9 +1050,9 @@ class Wpgsi_Show {
             # spreadsheet id
             $spreadsheetID = sanitize_text_field( get_post_meta( $postID, 'spreadsheetID', true ) );
             # worksheet name
-            $worksheetName = strip_tags( get_post_meta( $postID, 'worksheetName', true ) );
+            $worksheetName = (string) get_post_meta( $postID, 'worksheetName', true );
             # getting disable Columns
-            $disableColumns = array();
+            $disableColumns = $this->wpgsi_hidden_columns( $postID );
             # now check and see noting is Empty
             if ( empty( $spreadsheetID ) or empty( $worksheetName ) ) {
                 # keeping log

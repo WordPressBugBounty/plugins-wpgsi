@@ -46,7 +46,7 @@ class Wpgsi {
 		if(defined('WPGSI_VERSION')){
 			$this->version = WPGSI_VERSION;
 		} else {
-			$this->version = '3.8.5';
+			$this->version = '3.9.0';
 		}
 
 		$this->plugin_name = 'wpgsi';
@@ -174,7 +174,9 @@ class Wpgsi {
 		$this->loader->add_action('woocommerce_order_status_changed',			$wpgsi_events, 'wpgsi_woocommerce_order_status_changed', 300, 3);			# Woocommerce Order Status Changed
 		$this->loader->add_action('woocommerce_new_order', 	 	  				$wpgsi_events, 'wpgsi_woocommerce_new_order_admin', 300, 1);				# WooCommerce New Order
 		$this->loader->add_action('woocommerce_thankyou', 	 	  				$wpgsi_events, 'wpgsi_woocommerce_new_order_checkout', 300, 1);				# WooCommerce New Order
-		$this->loader->add_action('wpcf7_before_send_mail', 		  			$wpgsi_events, 'wpgsi_cf7_submission');										# CF7 Submission a New Form 
+		$this->loader->add_action('woocommerce_order_status_changed',			$wpgsi_events, 'wpgsi_woocommerce_checkout_order_placed', 300, 3);			# Checkout order placed or paid: check in 5 minutes that it was sent
+		$this->loader->add_action('wpgsi_checkout_order_check',					$wpgsi_events, 'wpgsi_woocommerce_new_order_checkout', 10, 1);				# WP-Cron: the thank-you page was never opened
+		$this->loader->add_action('wpcf7_before_send_mail',		  			$wpgsi_events, 'wpgsi_cf7_submission');										# CF7 Submission a New Form 
 		$this->loader->add_action('ninja_forms_after_submission',    			$wpgsi_events, 'wpgsi_ninja_forms_after_submission', 300, 1);				# Ninja form Submission a New Form 
 		$this->loader->add_action('frm_after_create_entry', 		  			$wpgsi_events, 'wpgsi_formidable_after_save', 30, 2);						# formidable after create form data entry to DB
 		$this->loader->add_action('wpforms_process', 		  		  			$wpgsi_events, 'wpgsi_wpforms_process', 30, 3);								# formidable after create form data entry to DB
@@ -210,11 +212,14 @@ class Wpgsi {
 		$this->loader->add_action('admin_menu', 								$plugin_admin, 'wpgsi_admin_menu');											# Menu Page
 		$this->loader->add_action('admin_post_wpgsi_Integration', 				$plugin_admin, 'wpgsi_save_integration');									# save integration
 		$this->loader->add_action('wp_ajax_wpgsi_WorksheetColumnsTitle',		$plugin_admin, 'wpgsi_WorksheetColumnsTitle');								# AJAX  || function name is [ wpgsi_ajax ] this Will Handle 2nd Part of Connection Form 
+		$this->loader->add_action('wp_ajax_wpgsi_worksheetList',				$plugin_admin, 'wpgsi_worksheetList');										# AJAX  || tabs of one spreadsheet
 		$this->loader->add_action('wp_ajax_wpgsi_changeIntegrationStatus',		$plugin_admin, 'wpgsi_changeIntegrationStatus');							# AJAX  || change Integration Status >> 
 		$this->loader->add_action('wp_ajax_wpgsi_changeRemoteUpdateStatus',		$plugin_admin, 'wpgsi_changeRemoteUpdateStatus');							# AJAX  || change Remote Update Status >> 
 		$this->loader->add_action('wp_ajax_wpgsi_createSheetColumnTitles',		$plugin_admin, 'wpgsi_createSheetColumnTitles');							# AJAX  || change Remote Update Status >> 
 		$this->loader->add_filter('plugin_action_links',						$plugin_admin, 'wpgsi_action_link', 10, 2);									# plugin action links	
 
+		$this->loader->add_filter('removable_query_args',						$plugin_admin, 'wpgsi_removable_query_args');								# Result codes leave the address after the message
+		$this->loader->add_action('wp_ajax_wpgsi_spreadsheetList',				$plugin_admin, 'wpgsi_spreadsheetList');									# AJAX  || newest list of spreadsheets, asked from Google
 		$this->loader->add_action('wp_ajax_wpgsi_sendTestRow',					$plugin_admin, 'wpgsi_sendTestRow');										# AJAX  || Send test row
 		$this->loader->add_action('wp_ajax_wpgsi_backfill',						$plugin_admin, 'wpgsi_backfill');											# AJAX  || Send past data, one batch
 		$this->loader->add_action('admin_post_wpgsi_duplicate',					$plugin_admin, 'wpgsi_duplicate_integration');								# Duplicate integration

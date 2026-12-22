@@ -2,8 +2,8 @@
 Contributors: javmah, freemius
 Tags:spreadsheet,google-sheets,contact-form-7,WooCommerce,automation,Google,
 Requires at least: 5.5.0
-Tested up to: 6.9
-Stable tag: 3.8.5
+Tested up to: 7.2
+Stable tag: 3.9.0
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -195,6 +195,18 @@ ITTF for WordPress Google Spreadsheet Integration.
 26. **[New data sources (beta) [PRO]]:** [Elementor Pro Forms](https://elementor.com/features/form-builder/), [Jetpack Forms](https://wordpress.org/plugins/jetpack/), [Everest Forms](https://wordpress.org/plugins/everest-forms/), [MemberPress](https://memberpress.com/) (new member, transaction, cancellation), [LearnDash](https://www.learndash.com/) (enrolled, course / lesson / quiz completed), [Easy Digital Downloads](https://wordpress.org/plugins/easy-digital-downloads/) purchases and [WooCommerce Subscriptions](https://woocommerce.com/products/woocommerce-subscriptions/) status changes.
 
 
+= Also from us: P&A Visual Workflow Automation =
+
+Spreadsheet Integration keeps Google Sheets and your WordPress site connected. To use form entries and orders in other apps too, try our separate plugin, [P&A Visual Workflow Automation](https://wordpress.org/plugins/pluginsandapps-workflow-automation/).
+
+With its free version, you can:
+
+* Add Contact Form 7 or WPForms leads to HubSpot.
+* Post new WooCommerce orders to Slack.
+* Add customers to Mailchimp or Klaviyo.
+
+Build automations on a visual canvas, without code. The free version has no monthly task limits. An optional paid plan adds more blocks. Other apps may need their own account, and their fees and limits may apply. You don't need it to use Spreadsheet Integration.
+
 == Installation ==
 
 = Modern Way: =
@@ -212,19 +224,19 @@ ITTF for WordPress Google Spreadsheet Integration.
 == Frequently Asked Questions ==
 
 =  Where does it save logs and service account credentials?  =
- It saves those data in the installed site database. Since 3.9.0 the log has its own database table and keeps the newest 500 entries.
+ It saves those data in the installed site database. Since 3.8.5 the log has its own database table and keeps the newest 500 entries.
 
 =  A row didn't arrive in my Google Sheet. What should I check?  =
- Open Settings, then "health check". It shows whether Google can open each integration's spreadsheet, and the last send result. Rows that failed are retried automatically; if all retries fail, the row is in the log with a "Retry" button. Most problems are a spreadsheet that isn't shared with the service account email (as Editor).
+ Open Settings, then "Health check". It shows whether Google can open each integration's spreadsheet, and the last send result. Rows that failed are retried automatically; if all retries fail, the row is in the log with a "Send again" button. Most problems are a spreadsheet that isn't shared with the service account email (as Editor).
 
 =  Will a slow Google connection slow down my site?  =
- No. Since 3.9.0 rows are queued and sent right after the page has finished loading, and retried in the background if Google doesn't answer.
+ No. Since 3.8.5 rows are queued and sent right after the page has finished loading, and retried in the background if Google doesn't answer.
 
 =  What happens if a form is submitted twice?  =
  The same row is sent only once. Identical rows for the same integration within 60 seconds are treated as duplicates.
 
 =  Can it update an existing row instead of adding a new one?  =
- Yes, in the Professional version. Open the integration, choose "Update existing row" and the column to match on, like an order ID or email.
+ Yes, in the Professional version. Open the integration, go to "Rules" and choose which column to match under "Existing rows", like an order ID or email.
 
 =  How do I show only some columns or rows of a sheet table?  =
  In the Professional version add columns and filter to the shortcode, for example `[wpgsi id="5" columns="Name,Price" filter="Status=Active"]`, or use the settings of the Google Sheet Table block or Elementor widget.
@@ -263,6 +275,20 @@ ITTF for WordPress Google Spreadsheet Integration.
 9. Service account credentials.
 
 == Changelog ==
+
+= v3.9.0 (22 December, 2026) =
+* New: Create and edit integrations in a sheet editor that looks like your spreadsheet. Click or drag a field into a cell, and see example rows before you save. Saved integrations work as before.
+* New: Step-by-step guide for the Google service account key, with new pictures of the Google pages.
+* New: Clearer lists of integrations and sheet tables, with On / Off switches, the result of the last send, and a preview with hidden columns for sheet tables.
+* New: The log has pages, and shows rows that were left out on purpose separately from errors.
+* Fix: WooCommerce checkout orders are sent once, also when the customer never sees the thank-you page.
+* Fix: Order status changes made right after checkout are no longer lost.
+* Fix: Orders with a deleted product, or without products, no longer cause an error.
+* Fix: Accounts with many spreadsheets now see all of them in the list.
+* Fix: Quotes, backslashes and other special characters are saved correctly.
+* Security: Text from forms and orders can no longer become a formula in your sheet. Phone numbers and postcodes keep their + and leading zeros.
+* Security: Stricter permission checks when saving integrations, sheet tables and the Google key.
+* Improved: All pages work better on phones and tablets, and use the same buttons and simpler words.
 
 = v3.8.5 (22 November, 2026) =
 * Security: Fixed a cross-site request forgery (CSRF) issue in the "Show Google Sheet as a table" delete action. Deleting now requires a valid nonce and administrator permission, and only the plugin's own items can be deleted. Reported by peaceba, coordinated by pnn219 and viethoang2508. Thank you for the responsible disclosure.

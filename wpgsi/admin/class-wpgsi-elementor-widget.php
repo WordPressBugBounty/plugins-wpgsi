@@ -46,7 +46,7 @@ class Wpgsi_Elementor_Widget extends \Elementor\Widget_Base {
             'post_status'    => 'publish',
             'posts_per_page' => -1,
         ) ) as $show ) {
-            $shows[(string) $show->ID] = '#' . $show->ID . ' ' . (( $show->post_title ? $show->post_title : __( 'Sheet table', 'wpgsi' ) ));
+            $shows[(string) $show->ID] = Wpgsi_Show::wpgsi_show_name( $show ) . ' (#' . $show->ID . ')';
         }
         $this->start_controls_section( 'wpgsi_content', array(
             'label' => __( 'Sheet table', 'wpgsi' ),

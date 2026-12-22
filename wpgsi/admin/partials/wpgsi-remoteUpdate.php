@@ -13,53 +13,47 @@
 
 <!-- This file should primarily consist of HTML with a little bit of PHP. -->
 <div class='wrap'>
-    <div id="icon-options-general" class="icon32"> </div>
-	<h1><?php 
-esc_attr_e( "Step-by-Step instructions for WordPress and WooCommerce update from Google sheet.", "wpgsi" );
+	<h1 class='wp-heading-inline'><?php 
+esc_html_e( "Update this site from your Google Sheet", "wpgsi" );
 ?></h1>
+	<a class='page-title-action' href='<?php 
+echo esc_url( admin_url( 'admin.php?page=wpgsi' ) );
+?>'>&larr; <?php 
+esc_html_e( 'All integrations', 'wpgsi' );
+?></a>
+	<hr class='wp-header-end'>
+	<p><?php 
+echo esc_html( sprintf( __( 'For the integration "%s". You add a small script to your sheet once. Then a menu in the sheet sends its rows to this site.', 'wpgsi' ), html_entity_decode( $integrationsTitle, ENT_QUOTES, 'UTF-8' ) ) );
+?></p>
     <?php 
-# Local host notification for remote update
+# Google's servers call the site, so a site on this computer can't be reached
 if ( isset( $_SERVER['REMOTE_ADDR'] ) and in_array( $_SERVER['REMOTE_ADDR'], array('localhost', '127.0.0.1', '::1') ) ) {
-    echo "<div class='notice notice-error'>";
-    echo "<p> <b> INFORMATION : </b> the remote update will not work on localhost, For remote update site must have been <i> Google Apps Script </i> accessible.</p>";
-    echo "</div>";
-    # keeping log
-    $this->common->wpgsi_log(
-        get_class( $this ),
-        __METHOD__,
-        "530",
-        "ERROR: the remote update will not work on localhost."
-    );
+    echo "<div class='notice notice-warning inline'><p>" . esc_html__( 'This site runs on your own computer (localhost), and Google cannot reach it there. The steps below work once the site is online.', 'wpgsi' ) . "</p></div>";
 }
+# The switch in the list
+if ( !get_post_meta( $id, 'remoteUpdateStatus', TRUE ) ) {
+    echo "<div class='notice notice-info inline'><p>" . esc_html__( 'Updates from the sheet are still switched off for this integration. Switch on "Update from sheet" in the list when you are ready.', 'wpgsi' ) . "</p></div>";
+}
+# Name of the tab as it can stand between double quotes in the script
+$sheetInCode = substr( json_encode( html_entity_decode( $Worksheet, ENT_QUOTES, 'UTF-8' ), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ), 1, -1 );
 ?>
-    <div id="service_account_help">
-        <div id='step_1'>
-            <h3> Step 1 : </h3>
-            <p>
-                <b>1.</b> Click to the <code> <b>Spreadsheet Integration</b></code> button on WP Admin.
-                <br><br>
-                <b>2.</b> Make sure remote update from Google sheet checkbox is checked.
-                <br><br>
-                <b>3.</b> Click to the button. You will see the this Help Page.
-                <br><br>
-                <!-- Loading Starts -->
-                <img  style="display: block; margin: 0 auto;"  width="80%" height="80%" src="<?php 
-echo plugins_url( '../css/update/1_update.PNG', __FILE__ );
-?>" alt="loading...">
-                <!-- Loading Ends -->
-                <br><br>
-                <b>4.</b> Now please<i> <b  title="Click here to copy the code." id='copyCodeI' > copy the below code </b></i>. Don't make any change to the code.
-                <button type="button" class="button-secondary" onclick="copyCodeFunc(this)"><?php 
+    <div class="wpgsi-guide">
+        <div>
+            <h2><?php 
+esc_html_e( 'Step 1: copy this code', 'wpgsi' );
+?></h2>
+            <p><?php 
+esc_html_e( 'Do not change anything in it, and do not share it: it holds the key that lets your sheet update this site.', 'wpgsi' );
+?></p>
+            <p><button type="button" class="button button-primary" onclick="copyCodeFunc(this)"><?php 
 esc_html_e( 'Copy code', 'wpgsi' );
-?></button>
-                <br><br>
+?></button></p>
 <?php 
 # Professional: improved Apps Script (all rows / selected rows, change tracking for two-way sync, clear errors)
 $wpgsiProTemplate = FALSE;
 if ( !$wpgsiProTemplate ) {
     ?>
-<pre id='codePre'>
-<code id='appScriptCode'>
+<pre class='wpgsi-code'><code id='appScriptCode'>
     function onOpen(){
         var ui = SpreadsheetApp.getUi();
         ui.createMenu("Update Site").addItem("<?php 
@@ -72,7 +66,7 @@ if ( !$wpgsiProTemplate ) {
         var sheet     = SpreadsheetApp.openById("<?php 
     echo $SpreadsheetID;
     ?>").getSheetByName("<?php 
-    echo $Worksheet;
+    echo esc_html( $sheetInCode );
     ?>");
         var sheetData = sheet.getDataRange().getValues();
         // ***if you wish to skip the first row, uncomment the below line and comment on the previous line;
@@ -135,161 +129,80 @@ if ( !$wpgsiProTemplate ) {
 <?php 
 }
 ?>
-                <br><br>
-            </p>
         </div>
 
-       
-        <div id='step_2'>
-            <h3> Step 2 : </h3>
-            <p> 
-                <b>0.</b> Now open your connected Google Sheet <code> <b> <?php 
-echo "<a target='_blank' href='https://docs.google.com/spreadsheets/d/" . $SpreadsheetID . '/edit#gid=' . $WorksheetID . "'>" . $Spreadsheet . " > " . $Worksheet . "</a>";
-?> </b></code>
-                <br><br>
-                <b>1.</b> Click to the <code><b> Extensions </b></code> menu button.
-                <br><br>
-                <b>2.</b> Click to the button <code><b> Apps Script </b></code>
-                <br><br> 
-                <!-- Loading Starts -->
-                <img  style="display: block; margin: 0 auto;"  width="80%" height="80%" src="<?php 
-echo plugins_url( '../css/update/2_update.PNG', __FILE__ );
-?>" alt="loading...">
-                <!-- Loading Ends -->
-                <br><br> 
-                <b>3.</b> Now another window (App Script window) will open.
-                <br><br> 
-                <!-- Loading Starts -->
-                <img  style="display: block; margin: 0 auto;"  width="80%" height="80%" src="<?php 
-echo plugins_url( '../css/update/3_update.PNG', __FILE__ );
-?>" alt="loading...">
-                <!-- Loading Ends -->
-                <br><br> 
-                <b>4.</b> Rename the App script project (currently it is <b>Untitled project</b> ).
-                <br><br>
-                <b>5.</b> Remove the existing code (if there is anything, remove myFunction() function)
-                <br><br>
-                <!-- Loading Starts -->
-                <img  style="display: block; margin: 0 auto;"  width="80%" height="80%" src="<?php 
-echo plugins_url( '../css/update/4_update.PNG', __FILE__ );
-?>" alt="loading...">
-                <!-- Loading Ends -->
-                <br><br>
-                <b>6.</b>Now Past the copy code here as is and Now Save the Project 
-                <br><br>
-                <!-- Loading Starts -->
-                <img  style="display: block; margin: 0 auto;"  width="80%" height="80%" src="<?php 
-echo plugins_url( '../css/update/5_update.PNG', __FILE__ );
-?>" alt="loading...">
-                <!-- Loading Ends -->
-                <br><br>
-                <b>7.</b> Now click to the <code>  Run </code> button. a Permission Window Will open 
-                <br><br>
-                <!-- Loading Starts -->
-                <img  style="display: block; margin: 0 auto;"  width="80%" height="80%" src="<?php 
-echo plugins_url( '../css/update/6_update.PNG', __FILE__ );
-?>" alt="loading...">
-                <!-- Loading Ends -->
-                <br><br>
-                <b>7.</b> Give your script the Permission to run, So that it can Update the site.
-                <br><br>
-                <!-- Loading Starts -->
-                <img  style="display: block; margin: 0 auto;"  width="80%" height="80%" src="<?php 
-echo plugins_url( '../css/update/7_update.PNG', __FILE__ );
-?>" alt="loading...">
-                <!-- Loading Ends -->
-                <br><br>
-                <!-- Loading Starts -->
-                <img  style="display: block; margin: 0 auto;"  width="80%" height="80%" src="<?php 
-echo plugins_url( '../css/update/8_update.PNG', __FILE__ );
-?>" alt="loading...">
-                <!-- Loading Ends -->
-                <br><br>
-                <!-- Loading Starts -->
-                <img  style="display: block; margin: 0 auto;"  width="80%" height="80%" src="<?php 
-echo plugins_url( '../css/update/9_update.PNG', __FILE__ );
-?>" alt="loading...">
-                <!-- Loading Ends -->
-                <br><br>
-                <!-- Loading Starts -->
-                <img  style="display: block; margin: 0 auto;"  width="80%" height="80%" src="<?php 
-echo plugins_url( '../css/update/10_update.PNG', __FILE__ );
-?>" alt="loading...">
-                <!-- Loading Ends -->
-                <br><br>
-                <b>8.</b> Now open you connected Google sheet again. You will see a custom Menu button, Click there to update you site. it will show you popup message.
-                <br><br>
-                <!-- Loading Starts -->
-                <img  style="display: block; margin: 0 auto;"  width="80%" height="80%" src="<?php 
-echo plugins_url( '../css/update/11_update.PNG', __FILE__ );
-?>" alt="loading...">
-                <!-- Loading Ends -->
-            </p>
+        <div class='wpgsi-guide-step'>
+            <h2><?php 
+esc_html_e( 'Step 2: put the code in your sheet', 'wpgsi' );
+?></h2>
+            <?php 
+# Text of each step => its pictures in admin/css/update/
+$wpgsiSheetLink = "<a target='_blank' rel='noopener noreferrer' href='" . esc_url( 'https://docs.google.com/spreadsheets/d/' . $SpreadsheetID . '/edit#gid=' . $WorksheetID ) . "'>" . $Spreadsheet . " &rsaquo; " . $Worksheet . "</a>";
+$wpgsiSteps = array(
+    array(sprintf( __( 'Open your Google Sheet: %s', 'wpgsi' ), $wpgsiSheetLink ), array()),
+    array(__( 'In the menu of the sheet, click <b>Extensions</b>, then <b>Apps Script</b>.', 'wpgsi' ), array(2)),
+    array(__( 'The Apps Script editor opens in a new tab.', 'wpgsi' ), array(3)),
+    array(__( 'Click <b>Untitled project</b> at the top and give the project a name.', 'wpgsi' ), array()),
+    array(__( 'Delete the code that is already there, so the editor is empty.', 'wpgsi' ), array(4)),
+    array(__( 'Paste the code you copied in step 1, then save the project.', 'wpgsi' ), array(5)),
+    array(__( 'Click <b>Run</b>. Google asks for your permission.', 'wpgsi' ), array(6)),
+    array(__( 'Allow it, so the script can read this sheet and call your site.', 'wpgsi' ), array(
+        7,
+        8,
+        9,
+        10
+    )),
+    array(__( 'Go back to your Google Sheet and reload it. There is a new menu called <b>Update Site</b>. Use it to update this site; a message tells you when it is done.', 'wpgsi' ), array(11))
+);
+echo "<ol>";
+foreach ( $wpgsiSteps as $wpgsiStep ) {
+    echo "<li>" . wp_kses( $wpgsiStep[0], array(
+        'b' => array(),
+        'a' => array(
+            'href'   => array(),
+            'target' => array(),
+            'rel'    => array(),
+        ),
+    ) );
+    foreach ( $wpgsiStep[1] as $wpgsiPicture ) {
+        echo "<img loading='lazy' src='" . esc_url( plugins_url( '../css/update/' . $wpgsiPicture . '_update.PNG', __FILE__ ) ) . "' alt='" . esc_attr( wp_strip_all_tags( $wpgsiStep[0] ) ) . "'>";
+    }
+    echo "</li>";
+}
+echo "</ol>";
+?>
         </div>
-      
-        <div id='step_4'>
-            <br><br>
-            <h3> <span style='color:red;'> Step 3 : </span> Tips, Tricks & Safety measures. </h3>
-            <p>
-                <i><b>1.</b> Save a <b> backup of your site </b> before any kind of Update.</i>
-                <br><br>
 
-                <i><b>2.</b> Create separate integration for update. on that integrator use minimum event field, Just those field you wish to change. Don't forget to use post or product ID.</i>
-                <br><br>
-
-                <i><b>3.</b> Don't use this feature in multi-site network.</i>
-                <br><br>
-
-                <i><b>4.</b> This is a Powerfully feature Please use this responsibly.</i>
-                <br><br>
-
-                <i><b>5.</b> Remote update from Google Sheet will not work on <b> locally hosted site</b>.</i>
-                <br><br>
-
-                <i><b>6.</b> Don't update more than 100 post.</i>
-                <br><br>
-
-                <i><b>7.</b> If you face any Update ERROR please see this Plugin log.</i>
-                <br><br>
-
-                <i><b>8.</b> Please don't share your update code or token.</i>
-                <br><br>
-
-                <i><b>9.</b> If you don't use remote update, uncheck the remote update check box.</i>
-                <br><br>
-
-                <i><b>10.</b> If your integration didn't have any <b> Post ID or Product ID</b> it will not Update.</i>
-                <br><br>
-
-                <i><b>11.</b> If you don't sure what you are doing! then don't do anything. As you know its a Bulk update.</i>
-                <br><br>
-            </p>
+        <div class='wpgsi-guide-step'>
+            <h2><?php 
+esc_html_e( 'Before you use it', 'wpgsi' );
+?></h2>
+            <ul class='ul-disc'>
+                <li><?php 
+esc_html_e( 'Make a backup of your site first. One click can change many items.', 'wpgsi' );
+?></li>
+                <li><?php 
+esc_html_e( 'The sheet needs a column with the ID of the item (post, product, order or user ID). Without it nothing is updated.', 'wpgsi' );
+?></li>
+                <li><?php 
+esc_html_e( 'It is safer to make a separate integration for updates, with only the ID and the fields you want to change.', 'wpgsi' );
+?></li>
+                <li><?php 
+esc_html_e( 'Update no more than 100 items at a time.', 'wpgsi' );
+?></li>
+                <li><?php 
+esc_html_e( 'Do not use it on a multisite network.', 'wpgsi' );
+?></li>
+                <li><?php 
+esc_html_e( 'Switch off "Update from sheet" in the list when you do not use it.', 'wpgsi' );
+?></li>
+                <li><?php 
+echo esc_html__( 'If something goes wrong, the reason is in the log.', 'wpgsi' ) . " <a href='" . esc_url( admin_url( 'admin.php?page=wpgsi-settings&action=log&status=error' ) ) . "'>" . esc_html__( 'Open the log', 'wpgsi' ) . "</a>";
+?></li>
+            </ul>
         </div>
     </div>
 	
-    <!-- Style for this page  -->
-    <style>
-        #codePre{
-            display:    block;
-            padding:    10px;
-            /* margin:  0 0 10px; */
-            line-height:1.42857143;
-            color:      #333;
-            word-break: break-all;
-            word-wrap:  break-word;
-            background-color: #f8f9fa;
-            border: 1px solid #eaeaea;
-            width:  80%;
-            margin: 0 auto;
-        }
-
-        #appScriptCode{
-            background: #f8f9fa;
-            color:      #003366;
-            font-weight:bold;
-        }
-    </style>
-
     <script>
         // Copies the Apps Script code (textContent, so &lt; etc. are copied as real characters)
         function copyCodeFunc(button) {
@@ -307,10 +220,3 @@ echo esc_js( __( 'Copied', 'wpgsi' ) );
     </script>
 				
 </div>
-
-
-
-
-
-
-
