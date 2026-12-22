@@ -46,7 +46,7 @@ class Wpgsi {
 		if(defined('WPGSI_VERSION')){
 			$this->version = WPGSI_VERSION;
 		} else {
-			$this->version = '3.9.0';
+			$this->version = '3.9.1';
 		}
 
 		$this->plugin_name = 'wpgsi';
@@ -170,7 +170,8 @@ class Wpgsi {
 		$this->loader->add_action('save_post', 			 		  				$wpgsi_events, 'wpgsi_wordpress_post', 300, 3);								# Wordpress Post  || Fires once a post has been saved. || 3 param 1.post_id 2.post 3.updates
 		$this->loader->add_action('comment_post', 			 		  			$wpgsi_events, 'wpgsi_wordpress_comment', 300, 3);							# Wordpress comment_post  || Fires once a comment_post has been saved TO DB.
 		$this->loader->add_action('edit_comment', 			 		  			$wpgsi_events, 'wpgsi_wordpress_edit_comment', 300, 2);						# Wordpress comment_post  || Fires once a comment_post has been saved TO DB.
-		$this->loader->add_action('transition_post_status', 		  			$wpgsi_events, 'wpgsi_woocommerce_product', 300, 3);						# WooCommerce  Product save_post_product
+		$this->loader->add_action('transition_post_status', 		  			$wpgsi_events, 'wpgsi_woocommerce_product_changed', 300, 3);				# WooCommerce  Product saved: remembered until its prices are saved too
+		$this->loader->add_action('shutdown',									$wpgsi_events, 'wpgsi_woocommerce_products_send', 290);						# WooCommerce  Products of this request (before the queue is sent at 400)
 		$this->loader->add_action('woocommerce_order_status_changed',			$wpgsi_events, 'wpgsi_woocommerce_order_status_changed', 300, 3);			# Woocommerce Order Status Changed
 		$this->loader->add_action('woocommerce_new_order', 	 	  				$wpgsi_events, 'wpgsi_woocommerce_new_order_admin', 300, 1);				# WooCommerce New Order
 		$this->loader->add_action('woocommerce_thankyou', 	 	  				$wpgsi_events, 'wpgsi_woocommerce_new_order_checkout', 300, 1);				# WooCommerce New Order

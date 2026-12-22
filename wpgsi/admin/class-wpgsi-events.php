@@ -49,6 +49,13 @@ class Wpgsi_Events {
     public $wpgsi_force = FALSE;
 
     /**
+     * WooCommerce products saved in this request, sent at its end.
+     * @since    3.9.1
+     * @var      array    "ID_new" or "ID_edit" => array(ID, new status, old status)
+     */
+    private $changedProducts = array();
+
+    /**
      * Define the class variables, arrays for Events to use;
      * @since    1.0.0s
      */
@@ -639,19 +646,59 @@ class Wpgsi_Events {
     }
 
     /**
-     * Woocommerce  Products  HOOK's callback function
+     * WooCommerce product saved [transition_post_status]. WooCommerce saves the prices, SKU, stock ... after this hook,
+     * so new and updated products are only remembered here and sent at the end of the request.
+     * @since     3.9.1
+     * @param     string     $new_status     New post status
+     * @param     string     $old_status     Old post status
+     * @param     object     $post     	     Product Post
+     */
+    public function wpgsi_woocommerce_product_changed( $new_status, $old_status, $post ) {
+        if ( $post->post_type !== 'product' ) {
+            return;
+        }
+        # A product in the trash can be gone at the end of the request, and its values are saved already
+        if ( $new_status == 'trash' ) {
+            $this->wpgsi_woocommerce_product( $new_status, $old_status, $post );
+            return;
+        }
+        # One row per product and event, however often it is saved in this request
+        $event = ( ($new_status == 'publish' and $old_status !== 'publish') ? 'new' : 'edit' );
+        $this->changedProducts[$post->ID . '_' . $event] = array($post->ID, $new_status, $old_status);
+    }
+
+    /**
+     * Sends the products that were saved in this request [shutdown, before the queue is sent].
+     * @since     3.9.1
+     */
+    public function wpgsi_woocommerce_products_send() {
+        $products = $this->changedProducts;
+        $this->changedProducts = array();
+        foreach ( $products as $item ) {
+            $post = get_post( $item[0] );
+            if ( $post ) {
+                $this->wpgsi_woocommerce_product( $item[1], $item[2], $post );
+            }
+        }
+    }
+
+    /**
+     * Sends one WooCommerce product event with the values the product has now.
      * @since     1.0.0
-     * @param     int     $new_status     Order ID
-     * @param     int     $old_status     Order ID
-     * @param     int     $post     	  Product Post 
+     * @param     string     $new_status     New post status
+     * @param     string     $old_status     Old post status
+     * @param     object     $post     	     Product Post
      */
     public function wpgsi_woocommerce_product( $new_status, $old_status, $post ) {
         # If Post type is Not product
-        if ( $post->post_type !== 'product' ) {
+        if ( $post->post_type !== 'product' or !function_exists( 'wc_get_product' ) ) {
             return;
         }
         # getting Product information
         $product = wc_get_product( $post->ID );
+        if ( !$product ) {
+            return;
+        }
         $product_data = array();
         # Get Product General Info
         $product_data['productID'] = $post->ID;
@@ -675,9 +722,9 @@ class Wpgsi_Events {
         $product_data['get_attachment_image_url'] = ( (method_exists( $product, 'get_image_id' ) and function_exists( 'wp_get_attachment_image_url' ) and !empty( $product->get_image_id() )) ? wp_get_attachment_image_url( $product->get_image_id() ) : "--" );
         if ( $new_status == 'publish' && $old_status !== 'publish' ) {
             # New Product Insert
-            $product_data['price'] = wp_strip_all_tags( $_POST['_sale_price'] );
-            $product_data['regular_price'] = wp_strip_all_tags( $_POST['_regular_price'] );
-            $product_data['sale_price'] = wp_strip_all_tags( $_POST['_sale_price'] );
+            $product_data['price'] = (string) $product->get_price();
+            $product_data['regular_price'] = (string) $product->get_regular_price();
+            $product_data['sale_price'] = (string) $product->get_sale_price();
             $product_data['eventName'] = "New Product";
             # Action
             $r = $this->wpgsi_eventBoss(
@@ -694,7 +741,7 @@ class Wpgsi_Events {
                 'Woocommerce',
                 'wc-delete_product',
                 $product_data,
-                $product->ID
+                $post->ID
             );
         } else {
             # Update

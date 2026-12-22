@@ -3,7 +3,7 @@ Contributors: javmah, freemius
 Tags:spreadsheet,google-sheets,contact-form-7,WooCommerce,automation,Google,
 Requires at least: 5.5.0
 Tested up to: 7.2
-Stable tag: 3.9.0
+Stable tag: 3.9.1
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -275,6 +275,12 @@ Build automations on a visual canvas, without code. The free version has no mont
 9. Service account credentials.
 
 == Changelog ==
+
+= v3.9.1 (22 December, 2026) =
+* Fix [PRO]: New WooCommerce products are sent with their prices. Before, the price, regular price and sale price could be empty.
+* Fix [PRO]: The price of a new product without a sale price is its regular price, no longer empty.
+* Fix: New and updated WooCommerce products are sent with the values that were just saved, like weight and size. Before, they could be empty or old.
+* Fix: A product that is saved several times at once is sent once.
 
 = v3.9.0 (22 December, 2026) =
 * New: Create and edit integrations in a sheet editor that looks like your spreadsheet. Click or drag a field into a cell, and see example rows before you save. Saved integrations work as before.
