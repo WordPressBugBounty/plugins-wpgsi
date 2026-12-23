@@ -92,10 +92,13 @@ var wpgsiFormComputed = {
         }
         return tabs;
     },
+    MonthTab(){
+        var now = new Date();
+        return (this.Worksheet || 'Sheet1') + '-' + now.getFullYear() + '-' + ('0' + (now.getMonth() + 1)).slice(-2);
+    },
     TargetTab(){
         if(this.Options.routing === 'monthly'){
-            var now = new Date();
-            return this.Worksheet + '-' + now.getFullYear() + '-' + ('0' + (now.getMonth() + 1)).slice(-2);
+            return this.MonthTab;
         }
         if(this.Options.routing === 'field' && this.Options.routingField){
             return this.Text.namedBy + ' ' + WpgsiFormCore.fieldLabel(this.Fields[this.Options.routingField] || this.Options.routingField);
@@ -161,6 +164,10 @@ var wpgsiFormComputed = {
     // Changes in the sheet can come back to the site: only then the "disagree" rule makes sense
     CanSyncBack(){
         return WpgsiFormCore.canSyncBack(this.DataSourceID, this.DataSourceTitles[this.DataSourceID]);
+    },
+    // Only used on the page of a site without a licence
+    NeedsLicence(){
+        return WpgsiFormCore.needsLicence(this.DataSourceID);
     },
     FieldsHint(){
         if(! this.DataSourceID){
@@ -243,12 +250,34 @@ var wpgsiFormMethods = {
         if(id === this.DataSourceID){
             return;
         }
-        // A different event has different fields, so the row and the conditions start again
+        // A different event has different fields, so the row and the conditions start again. Events of the same plugin
+        // share most fields: there, what fits stays (a copy is mostly made for another event).
         this.saveDraft();
+        var same   = WpgsiFormCore.sameSource(this.DataSourceID, id);
+        var before = {
+            Relations: this.Relations, formats: this.Options.formats, upsertKey: this.Options.upsertKey,
+            conditions: this.Options.conditions, routingField: this.Options.routingField
+        };
         this.DataSourceID = id;
         this.DataSource   = this.DataSourceTitles[id] || '';
         this.FieldQuery   = '';
-        this.loadDraft();
+        if(! same || this.Drafts['row|' + this.draftKey()] || this.Drafts['source|' + id]){
+            this.loadDraft();
+            return;
+        }
+        var result = WpgsiFormCore.keepFields(before, this.Fields, this.FormatLabels);
+        this.Relations            = result.Relations;
+        this.Options.formats      = result.formats;
+        this.Options.upsertKey    = result.upsertKey;
+        this.Options.conditions   = result.conditions;
+        this.Options.routingField = result.routingField;
+        this.Carets               = {};
+        if(result.kept || result.cleared){
+            // After the watchers, which clear the notice
+            this.$nextTick(function(){
+                this.Notice = {text: this.Text.eventKept.replace('%1$s', result.kept).replace('%2$s', result.cleared), error: false};
+            });
+        }
     },
     pickSpreadsheet(id){
         this.OpenMenu = '';
@@ -625,6 +654,11 @@ if(document.getElementById("vuejs-app-div") && typeof frontEnd !== 'undefined' &
             // Edit page of a big account: the other tabs of the saved spreadsheet
             if(this.GoogleSpreadsheets[this.SpreadsheetID]){
                 this.loadTabs(this.SpreadsheetID, function(){});
+            }
+            // Opened from the first steps with an event: it is chosen already, and nothing is unsaved yet
+            if(! wpgsiIsEdit && frontEnd.StartEvent && this.DataSourceTitles[frontEnd.StartEvent]){
+                this.pickEvent(frontEnd.StartEvent);
+                this.$nextTick(function(){ self.Dirty = false; });
             }
             var wait = document.getElementById('wpgsiFormWait');
             if(wait){

@@ -795,11 +795,14 @@ class Wpgsi_Show {
         $instance++;
         $elementId = 'wpgsi-show-' . $instance;
         $html = '';
-        # Scripts and styles only once per page
+        $vueUrl = esc_url( plugin_dir_url( __FILE__ ) . 'js/vue.min.js' );
+        $coreUrl = $this->wpgsi_file_url( 'js/wpgsi-table-core.js' );
+        # Every table brings the style, the first one also the scripts. The first one can be further down (blocks are rendered before
+        # shortcodes) or not on the page at all (a plugin rendered the content before): then the table script loads them itself.
+        $html .= '<link rel="stylesheet" type="text/css" href="' . $this->wpgsi_file_url( 'css/wpgsi-show-frontend.css' ) . '">';
         if ( $instance === 1 ) {
-            $html .= '<link rel="stylesheet" type="text/css" href="' . $this->wpgsi_file_url( 'css/wpgsi-show-frontend.css' ) . '">';
-            $html .= '<script type="text/javascript" src="' . esc_url( plugin_dir_url( __FILE__ ) . 'js/vue.min.js' ) . '"></script>';
-            $html .= '<script type="text/javascript" src="' . $this->wpgsi_file_url( 'js/wpgsi-table-core.js' ) . '"></script>';
+            $html .= '<script type="text/javascript" src="' . $vueUrl . '"></script>';
+            $html .= '<script type="text/javascript" src="' . $coreUrl . '"></script>';
         }
         $html .= '<div class="wpgsi-show wpgsi-layout-' . esc_attr( $layout ) . '" id="' . esc_attr( $elementId ) . '">';
         # Toolbar: rows per page, sort (cards & list), search
@@ -855,7 +858,7 @@ class Wpgsi_Show {
         $html .= '</div>';
         # Data as JSON (safe inside a script tag), then the table script for this instance
         $html .= '<script type="application/json" id="' . esc_attr( $elementId ) . '-data">' . wp_json_encode( array_values( $rows ), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT ) . '</script>';
-        $html .= '<script type="text/javascript" data-wpgsi="' . esc_attr( $elementId ) . '" data-rows="' . absint( $perPage ) . '" data-showing="' . esc_attr__( 'Showing %1$s to %2$s of %3$s rows', 'wpgsi' ) . '" src="' . $this->wpgsi_file_url( 'js/wpgsi-show-frontend.js' ) . '"></script>';
+        $html .= '<script type="text/javascript" data-wpgsi="' . esc_attr( $elementId ) . '" data-vue="' . $vueUrl . '" data-core="' . $coreUrl . '" data-rows="' . absint( $perPage ) . '" data-showing="' . esc_attr__( 'Showing %1$s to %2$s of %3$s rows', 'wpgsi' ) . '" src="' . $this->wpgsi_file_url( 'js/wpgsi-show-frontend.js' ) . '"></script>';
         return $html;
     }
 

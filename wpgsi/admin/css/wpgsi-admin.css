@@ -39,6 +39,7 @@
 
 /* When ... happens, add a row to ... */
 .wpgsi-sentence { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 4px 16px 10px; font-size: 14px; }
+.wpgsi-licence-note { margin: 0 16px 10px; padding: 8px 12px; background: #fff8d9; border-radius: 6px; }
 .wpgsi-menu { position: relative; }
 .wpgsi-sheet .wpgsi-menu-button { display: inline-flex; align-items: center; gap: 6px; max-width: min(340px, 100%); font-size: 14px; font-weight: 600; }
 .wpgsi-menu-button span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -189,6 +190,22 @@
 .wpgsi-switch[aria-checked="true"]::after { left: 19px; background: #fff; }
 .wpgsi-switch[aria-busy="true"] { opacity: .5; cursor: wait; }
 .wpgsi-switch:focus-visible { outline: 2px solid var(--wp-admin-theme-color, #2271b1); outline-offset: 2px; }
+/* First steps, and the card under the list */
+.wpgsi-welcome ol { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 28px; margin: 16px 0; padding: 0; list-style: none; counter-reset: wpgsi-step; }
+.wpgsi-welcome li { counter-increment: wpgsi-step; margin: 0; padding-top: 12px; border-top: 3px solid #dcdcde; }
+.wpgsi-welcome li.is-next { border-top-color: #0b6b46; }
+.wpgsi-welcome h3 { margin: 0 0 6px; font-size: 14px; }
+.wpgsi-welcome h3::before { content: counter(wpgsi-step) ". "; }
+.wpgsi-welcome .is-done h3::after { content: " \2713"; color: #007017; }
+.wpgsi-welcome li p { margin: 0 0 10px; }
+.wpgsi-welcome-starts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.wpgsi-card { max-width: none; }
+.wpgsi-card h2 { font-size: 14px; }
+.wpgsi-card .button { margin-right: 6px; }
+.wpgsi-card-close { display: inline-block; padding: 5px 4px; color: #50575e; }
+.wpgsi-more { margin-top: 16px; padding: 10px 12px; background: #eef2f0; border-radius: 6px; }
+.wpgsi-more summary { cursor: pointer; font-weight: 600; }
+.wpgsi-more ul { margin: 8px 0; padding-left: 18px; list-style: disc; }
 /* Tablets and small laptops: the columns of the sheet are on the edit page, so the rest gets their room */
 @media screen and (min-width: 783px) and (max-width: 1100px) {
 	.wpgsi-list .column-columns { display: none; }
@@ -227,13 +244,58 @@
 
 /* Step-by-step pages: the service account guide and "Update this site from your Google Sheet" */
 .wpgsi-guide p, .wpgsi-guide li { max-width: 1000px; font-size: 14px; }
-.wpgsi-guide-step { margin-top: 36px; }
+.wpgsi-guide-step { margin-top: 28px; }
 .wpgsi-guide img { display: block; box-sizing: border-box; width: 80%; height: auto; margin: 12px 0 0; border: 1px solid #c3c4c7; }
 .wpgsi-guide li > img { margin-bottom: 20px; }
 .wpgsi-guide iframe { display: block; max-width: 100%; border: 0; }
 .wpgsi-guide .dashicons-external { font-size: 16px; }
 .wpgsi-code { box-sizing: border-box; max-width: 1000px; max-height: 420px; margin: 0; padding: 12px; overflow: auto; border: 1px solid #dcdcde; background: #f8f9fa; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
 .wpgsi-code code { margin: 0; padding: 0; background: none; color: #036; }
+
+/* "Update this site from your Google Sheet": the two ways, and the automatic update */
+.wpgsi-ways { margin-bottom: 16px; }
+.wpgsi-sync { max-width: 1000px; }
+.wpgsi-sync > p, .wpgsi-sync li { font-size: 14px; }
+.wpgsi-sync .form-table th, .wpgsi-sync .form-table td { padding-top: 12px; padding-bottom: 12px; }
+.wpgsi-sync .form-table select, .wpgsi-sync .form-table input[type="time"] { width: auto; margin-right: 6px; }
+.wpgsi-sync form .description { margin: 0 8px; }
+.wpgsi-sync td p.description { margin: 4px 0 0; }
+/* White box: a step, the settings, the state */
+.wpgsi-box { box-sizing: border-box; max-width: 1000px; margin: 16px 0; padding: 16px 20px; background: #fff; border: 1px solid #c3c4c7; border-radius: 4px; }
+.wpgsi-box > h2 { margin: 0 0 8px; padding: 0; }
+.wpgsi-box > p, .wpgsi-box > ul { margin-top: 0; margin-bottom: 12px; }
+.wpgsi-box .wpgsi-code { max-height: 260px; }
+.wpgsi-box > :last-child { margin-bottom: 0; }
+.wpgsi-box .form-table { margin-top: 0; }
+.wpgsi-status { border-left: 4px solid #00a32a; }
+.wpgsi-status.is-paused { border-left-color: #dba617; }
+.wpgsi-status.is-failed { border-left-color: #d63638; }
+.wpgsi-status p { font-size: 14px; }
+.wpgsi-state { display: inline-block; margin-right: 6px; padding: 3px 10px; border-radius: 12px; background: #edfaef; color: #005c12; font-size: 13px; line-height: 1.4; vertical-align: 1px; }
+.is-paused .wpgsi-state { background: #fcf9e8; color: #614200; }
+.is-failed .wpgsi-state { background: #fcf0f1; color: #8a2424; }
+.wpgsi-status > .wpgsi-status-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 14px 0 0; }
+/* Conditions of the automatic update */
+.wpgsi-condition-group { max-width: 760px; box-sizing: border-box; margin-bottom: 8px; padding: 12px; background: #f6f7f7; border: 1px solid #dcdcde; border-radius: 4px; }
+.wpgsi-sync .wpgsi-condition { padding: 0; background: none; }
+.wpgsi-sync .form-table .wpgsi-condition select, .wpgsi-sync .form-table .wpgsi-condition input { flex: 1 1 140px; width: auto; min-width: 0; max-width: 100%; margin: 0; }
+.wpgsi-sync .wpgsi-condition .wpgsi-remove { border: 0; color: #b32d2e; line-height: 1; text-decoration: none; }
+.wpgsi-sync .wpgsi-condition.is-bad select, .wpgsi-sync .wpgsi-condition.is-bad input { border-color: #b32d2e; }
+.wpgsi-sync td .wpgsi-condition-bad { flex: 1 1 100%; margin: 0; color: #b32d2e; }
+.wpgsi-sync td .wpgsi-condition-and { margin: 6px 0; color: #50575e; }
+.wpgsi-sync td .wpgsi-condition-or { margin: 0 0 8px; font-weight: 600; }
+.wpgsi-sync .wpgsi-condition-group .wpgsi-condition-add { margin-top: 10px; }
+.wpgsi-sync .form-table .wpgsi-modes label { display: block; margin: 0 0 10px !important; }
+#wpgsiConditions { margin-top: 12px; }
+#wpgsiConditionsExtra { max-width: 760px; margin-top: 12px; }
+#wpgsiConditionsWords { margin: 0 0 12px; padding: 10px 12px; background: #f0f6fc; border-left: 4px solid #2271b1; }
+#wpgsiConditionsWords:empty { display: none; }
+.wpgsi-sync td .wpgsi-unfit { margin: 0 0 12px; }
+#wpgsiConditionsResult { margin-top: 10px; }
+#wpgsiConditionsResult p { margin: 0 0 8px; }
+#wpgsiConditionsResult td:first-child, #wpgsiConditionsResult td:last-child { width: 1%; white-space: nowrap; }
+.wpgsi-sync .wpgsi-fits { color: #007017; font-weight: 600; }
+.wpgsi-sync .wpgsi-held { color: #646970; }
 
 @media screen and (max-width: 782px) {
 	/* The switch is the most important part of the row, so it does not wait behind the arrow */
@@ -251,4 +313,10 @@
 	.wpgsi-log-filters select, .wpgsi-log-filters input[type="search"] { width: 100%; max-width: 100%; }
 	.wpgsi-log.notice { display: block; }
 	.wpgsi-guide img { width: 100%; }
+	.wpgsi-box { padding: 14px; }
+	.wpgsi-welcome ol { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+	.wpgsi-sync .wpgsi-condition .wpgsi-remove { min-width: 40px; min-height: 40px; }
+	#wpgsiSyncUnfit { display: block; margin-top: 4px; }
+	.wpgsi-sync .form-table .wpgsi-condition select, .wpgsi-sync .form-table .wpgsi-condition input { flex-basis: 40%; }
+	.wpgsi-sync .form-table .wpgsi-condition input { flex-basis: 28%; }
 }

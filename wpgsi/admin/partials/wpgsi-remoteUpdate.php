@@ -22,8 +22,41 @@ echo esc_url( admin_url( 'admin.php?page=wpgsi' ) );
 esc_html_e( 'All integrations', 'wpgsi' );
 ?></a>
 	<hr class='wp-header-end'>
+	<?php 
+# Two ways: the menu in the sheet (needs the script), or automatic, on a schedule
+$wpgsiWay = ( (isset( $_GET['way'] ) and $_GET['way'] === 'automatic') ? 'automatic' : 'menu' );
+$wpgsiUrl = admin_url( 'admin.php?page=wpgsi&action=remoteUpdate&id=' . absint( $id ) );
+?>
 	<p><?php 
-echo esc_html( sprintf( __( 'For the integration "%s". You add a small script to your sheet once. Then a menu in the sheet sends its rows to this site.', 'wpgsi' ), html_entity_decode( $integrationsTitle, ENT_QUOTES, 'UTF-8' ) ) );
+echo esc_html( sprintf( __( 'For the integration "%s". There are two ways, and you can use both.', 'wpgsi' ), html_entity_decode( $integrationsTitle, ENT_QUOTES, 'UTF-8' ) ) );
+?></p>
+	<nav class="nav-tab-wrapper wpgsi-ways" aria-label="<?php 
+esc_attr_e( 'Ways to update', 'wpgsi' );
+?>">
+		<a id="wpgsiWayMenu" class="nav-tab<?php 
+echo ( $wpgsiWay === 'menu' ? ' nav-tab-active' : '' );
+?>" href="<?php 
+echo esc_url( $wpgsiUrl );
+?>"><?php 
+esc_html_e( '1. With a click in the sheet', 'wpgsi' );
+?></a>
+		<a id="wpgsiWayAutomatic" class="nav-tab<?php 
+echo ( $wpgsiWay === 'automatic' ? ' nav-tab-active' : '' );
+?>" href="<?php 
+echo esc_url( $wpgsiUrl . '&way=automatic' );
+?>"><?php 
+esc_html_e( '2. Automatically', 'wpgsi' );
+?></a>
+	</nav>
+	<?php 
+if ( $wpgsiWay === 'automatic' ) {
+    require plugin_dir_path( __FILE__ ) . 'wpgsi-sync.php';
+    echo "</div>";
+    return;
+}
+?>
+	<p><?php 
+esc_html_e( 'You add a small script to your sheet once. Then a menu in the sheet sends its rows to this site.', 'wpgsi' );
 ?></p>
     <?php 
 # Google's servers call the site, so a site on this computer can't be reached
@@ -38,7 +71,36 @@ if ( !get_post_meta( $id, 'remoteUpdateStatus', TRUE ) ) {
 $sheetInCode = substr( json_encode( html_entity_decode( $Worksheet, ENT_QUOTES, 'UTF-8' ), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ), 1, -1 );
 ?>
     <div class="wpgsi-guide">
-        <div>
+        <div class='wpgsi-box'>
+            <h2><?php 
+esc_html_e( 'Before you start', 'wpgsi' );
+?></h2>
+            <ul class='ul-disc'>
+                <li><?php 
+esc_html_e( 'Make a backup of your site first. One click can change many items.', 'wpgsi' );
+?></li>
+                <li><?php 
+esc_html_e( 'The sheet needs a column with the ID of the item (post, product, order or user ID). Without it nothing is updated.', 'wpgsi' );
+?></li>
+                <li><?php 
+esc_html_e( 'It is safer to make a separate integration for updates, with only the ID and the fields you want to change.', 'wpgsi' );
+?></li>
+                <li><?php 
+esc_html_e( 'Update no more than 100 items at a time.', 'wpgsi' );
+?></li>
+                <li><?php 
+esc_html_e( 'Do not use it on a multisite network.', 'wpgsi' );
+?></li>
+                <li><?php 
+esc_html_e( 'Switch off "Update from sheet" in the list when you do not use it.', 'wpgsi' );
+?></li>
+                <li><?php 
+echo esc_html__( 'If something goes wrong, the reason is in the log.', 'wpgsi' ) . " <a href='" . esc_url( admin_url( 'admin.php?page=wpgsi-settings&action=log&status=error' ) ) . "'>" . esc_html__( 'Open the log', 'wpgsi' ) . "</a>";
+?></li>
+            </ul>
+        </div>
+
+        <div class='wpgsi-box'>
             <h2><?php 
 esc_html_e( 'Step 1: copy this code', 'wpgsi' );
 ?></h2>
@@ -131,7 +193,7 @@ if ( !$wpgsiProTemplate ) {
 ?>
         </div>
 
-        <div class='wpgsi-guide-step'>
+        <div class='wpgsi-box'>
             <h2><?php 
 esc_html_e( 'Step 2: put the code in your sheet', 'wpgsi' );
 ?></h2>
@@ -172,51 +234,35 @@ foreach ( $wpgsiSteps as $wpgsiStep ) {
 echo "</ol>";
 ?>
         </div>
-
-        <div class='wpgsi-guide-step'>
-            <h2><?php 
-esc_html_e( 'Before you use it', 'wpgsi' );
-?></h2>
-            <ul class='ul-disc'>
-                <li><?php 
-esc_html_e( 'Make a backup of your site first. One click can change many items.', 'wpgsi' );
-?></li>
-                <li><?php 
-esc_html_e( 'The sheet needs a column with the ID of the item (post, product, order or user ID). Without it nothing is updated.', 'wpgsi' );
-?></li>
-                <li><?php 
-esc_html_e( 'It is safer to make a separate integration for updates, with only the ID and the fields you want to change.', 'wpgsi' );
-?></li>
-                <li><?php 
-esc_html_e( 'Update no more than 100 items at a time.', 'wpgsi' );
-?></li>
-                <li><?php 
-esc_html_e( 'Do not use it on a multisite network.', 'wpgsi' );
-?></li>
-                <li><?php 
-esc_html_e( 'Switch off "Update from sheet" in the list when you do not use it.', 'wpgsi' );
-?></li>
-                <li><?php 
-echo esc_html__( 'If something goes wrong, the reason is in the log.', 'wpgsi' ) . " <a href='" . esc_url( admin_url( 'admin.php?page=wpgsi-settings&action=log&status=error' ) ) . "'>" . esc_html__( 'Open the log', 'wpgsi' ) . "</a>";
-?></li>
-            </ul>
-        </div>
     </div>
 	
     <script>
         // Copies the Apps Script code (textContent, so &lt; etc. are copied as real characters)
         function copyCodeFunc(button) {
             var code = document.getElementById("appScriptCode");
-            if(! code || ! navigator.clipboard){
-                return;
-            }
-            navigator.clipboard.writeText(code.textContent.trim()).then(function(){
-                if(button){ button.innerText = "<?php 
+            var done = function(){ button.innerText = "<?php 
 echo esc_js( __( 'Copied', 'wpgsi' ) );
-?>"; }
-            });
+?>"; };
+            // Browsers only give the clipboard to https sites and localhost. Everywhere else the old way works
+            var old  = function(){
+                var box   = document.createElement("textarea");
+                box.value = code.textContent.trim();
+                document.body.appendChild(box);
+                box.select();
+                var copied = document.execCommand("copy");
+                box.remove();
+                if(copied){
+                    done();
+                } else {
+                    window.getSelection().selectAllChildren(code);
+                }
+            };
+            if(navigator.clipboard){
+                navigator.clipboard.writeText(code.textContent.trim()).then(done, old);
+            } else {
+                old();
+            }
         }
-
     </script>
 				
 </div>

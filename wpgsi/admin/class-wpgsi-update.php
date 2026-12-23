@@ -18,6 +18,43 @@ class Wpgsi_Update {
     private $plugin_name;
 
     /**
+     * Product fields WooCommerce saves itself => the custom field they are kept in.
+     * @since    3.10.0
+     */
+    const PRODUCT_FIELDS = array(
+        'sku'                => '_sku',
+        'price'              => '_price',
+        'regular_price'      => '_regular_price',
+        'sale_price'         => '_sale_price',
+        'manage_stock'       => '_manage_stock',
+        'stock_quantity'     => '_stock',
+        'stock_status'       => '_stock_status',
+        'backorders'         => '_backorders',
+        'sold_individually'  => '_sold_individually',
+        'weight'             => '_weight',
+        'length'             => '_length',
+        'width'              => '_width',
+        'height'             => '_height',
+        'tax_status'         => '_tax_status',
+        'tax_class'          => '_tax_class',
+        'purchase_note'      => '_purchase_note',
+        'virtual'            => '_virtual',
+        'featured'           => '_featured',
+        'catalog_visibility' => '_visibility',
+    );
+
+    const PRODUCT_NUMBERS = array(
+        'price',
+        'regular_price',
+        'sale_price',
+        'stock_quantity',
+        'weight',
+        'length',
+        'width',
+        'height'
+    );
+
+    /**
      * Events Children titles .
      * @since    3.7.0
      * @access   Public
@@ -147,6 +184,220 @@ class Wpgsi_Update {
      * @since    3.9.0
      */
     public function wpgsi_sheet_synced( $type, $objectID ) {
+    }
+
+    /**
+     * Text of a cell. Tags are cleaned; text without tags stays as it was typed ("&" in a link or SKU, the number 0).
+     * @since    3.10.0
+     */
+    private function wpgsi_clean( $value ) {
+        $value = ( is_scalar( $value ) ? (string) $value : '' );
+        return ( strpbrk( $value, '<>' ) === FALSE ? wp_kses_no_null( $value ) : wp_kses_post( $value ) );
+    }
+
+    /**
+     * Saves one row of the sheet in a database table: a number in the primary key updates that row, an empty one makes a new row.
+     * Cells of columns the table does not have are left out, and so is a row with text where the number should be (the titles).
+     * @since    3.10.0
+     * @return   int|false    Rows changed, FALSE when the database refused it.
+     */
+    private function wpgsi_save_table_row( $table, $primaryKey, $row ) {
+        global $wpdb;
+        $types = array();
+        foreach ( (array) $wpdb->get_results( "SHOW COLUMNS FROM `" . str_replace( '`', '', $table ) . "`", ARRAY_A ) as $column ) {
+            $types[$column['Field']] = $column['Type'];
+        }
+        $row = array_filter( array_intersect_key( (array) $row, $types ), 'is_scalar' );
+        $key = ( isset( $row[$primaryKey] ) ? trim( (string) $row[$primaryKey] ) : '' );
+        if ( $key === '' or $key === '0' ) {
+            unset($row[$primaryKey]);
+            return ( $row ? $wpdb->insert( $table, $row ) : 0 );
+        }
+        if ( is_numeric( $key ) ) {
+            unset($row[$primaryKey]);
+            return ( $row ? $wpdb->update( $table, $row, array(
+                $primaryKey => $key,
+            ) ) : 0 );
+        }
+        return ( stripos( $types[$primaryKey], 'int' ) === FALSE ? $wpdb->insert( $table, $row ) : 0 );
+    }
+
+    # "News, Food" or "News,Food" => array('News', 'Food')
+    private function wpgsi_names( $text ) {
+        return array_values( array_filter( array_map( 'trim', explode( ',', (string) $text ) ), 'strlen' ) );
+    }
+
+    # Statuses a sheet may use: status => name
+    public static function post_statuses() {
+        $statuses = wp_list_pluck( get_post_stati( array(), 'objects' ), 'label' );
+        return array_diff_key( $statuses, array(
+            'auto-draft' => 1,
+            'inherit'    => 1,
+        ) );
+    }
+
+    /**
+     * Date of a post from a cell, in the time of the site.
+     * @since    3.10.0
+     * @param    string   $text
+     * @param    int      $postID      A date without a time keeps the time when the day is the same.
+     * @param    bool     $dayFirst    05/06/2026 is 5 June.
+     * @return   string   Y-m-d H:i:s, '' when it is not a date.
+     */
+    public static function post_date( $text, $postID = 0, $dayFirst = NULL ) {
+        $text = trim( (string) $text );
+        # Date cells sent by the script of the sheet: 2026-01-05T14:30:00.000Z
+        if ( preg_match( '/^([0-9]{4}-[0-9]{2}-[0-9]{2})T([0-9:]{8})(\\.[0-9]+)?Z$/D', $text, $found ) ) {
+            return get_date_from_gmt( $found[1] . ' ' . $found[2] );
+        }
+        $dayFirst = ( $dayFirst === NULL ? self::day_first() : $dayFirst );
+        $date = Wpgsi_Rules::sync_date( $text, current_datetime(), $dayFirst );
+        if ( !$date ) {
+            return '';
+        }
+        $old = ( $postID ? (string) get_post_field( 'post_date', $postID, 'raw' ) : '' );
+        if ( !$date[1] and substr( $old, 0, 10 ) === $date[0]->format( 'Y-m-d' ) ) {
+            return $old;
+        }
+        return $date[0]->format( ( $date[1] ? 'Y-m-d H:i:s' : 'Y-m-d 00:00:00' ) );
+    }
+
+    # 05/06/2026 is 5 June in the date format of this site
+    public static function day_first() {
+        return (bool) preg_match( '/^[^mnFM]*[dj]/', (string) get_option( 'date_format' ) );
+    }
+
+    /**
+     * Saves a row as a post, page, product or custom post. An empty title, status, date or type means "as it is".
+     * @since    3.10.0
+     * @return   int|WP_Error
+     */
+    private function wpgsi_save_post( $data ) {
+        $id = ( isset( $data['ID'] ) ? absint( $data['ID'] ) : 0 );
+        if ( !$id and !empty( $data['ID'] ) ) {
+            return new WP_Error('wpgsi_id', sprintf( __( '"%s" is not an ID.', 'wpgsi' ), $data['ID'] ));
+        }
+        foreach ( array(
+            'post_title',
+            'post_status',
+            'post_date',
+            'post_type',
+            'comment_status'
+        ) as $field ) {
+            if ( isset( $data[$field] ) and trim( $data[$field] ) === '' ) {
+                unset($data[$field]);
+            }
+        }
+        if ( isset( $data['post_status'] ) ) {
+            $status = Wpgsi_Rules::post_status( $data['post_status'], self::post_statuses() );
+            if ( $status === '' ) {
+                return new WP_Error('wpgsi_status', sprintf( __( '"%s" is not a status. Use publish, draft, pending or private.', 'wpgsi' ), $data['post_status'] ) . (( $id ? " ID: " . $id : '' )));
+            }
+            $data['post_status'] = $status;
+        }
+        if ( isset( $data['post_date'] ) ) {
+            $date = self::post_date( $data['post_date'], $id );
+            if ( $date === '' ) {
+                return new WP_Error('wpgsi_date', sprintf( __( '"%s" is not a date.', 'wpgsi' ), $data['post_date'] ) . (( $id ? " ID: " . $id : '' )));
+            }
+            $data['post_date'] = $date;
+            $data['post_date_gmt'] = get_gmt_from_date( $date );
+            $data['edit_date'] = TRUE;
+        }
+        if ( !$id ) {
+            return wp_insert_post( wp_slash( $data ), TRUE );
+        }
+        # The trash remembers the old status, so the item can be put back
+        if ( isset( $data['post_status'] ) and $data['post_status'] === 'trash' ) {
+            return ( (get_post_status( $id ) === 'trash' or wp_trash_post( $id )) ? $id : new WP_Error('wpgsi_trash', sprintf( __( 'ID %d could not be moved to the trash.', 'wpgsi' ), $id )) );
+        }
+        return wp_update_post( wp_slash( $data ), TRUE );
+    }
+
+    /**
+     * Saves prices, stock and other WooCommerce fields of a product, so the selling price, the stock status and the shop list follow.
+     * What can't be used is in the log, the rest is saved.
+     * @since    3.10.0
+     * @param    int      $productID
+     * @param    array    $fields       field => text (PRODUCT_FIELDS)
+     */
+    private function wpgsi_save_product( $productID, $fields ) {
+        clean_post_cache( $productID );
+        $product = ( ($fields and function_exists( 'wc_get_product' )) ? wc_get_product( $productID ) : FALSE );
+        if ( !$product ) {
+            return;
+        }
+        $problems = array();
+        $fields = array_map( 'trim', $fields );
+        # "Price" is what the customer pays: the sale price while the product is on sale, otherwise the regular price
+        if ( isset( $fields['price'] ) ) {
+            if ( !isset( $fields['regular_price'] ) and !isset( $fields['sale_price'] ) ) {
+                $fields[( $product->is_on_sale( 'edit' ) ? 'sale_price' : 'regular_price' )] = $fields['price'];
+            }
+            unset($fields['price']);
+        }
+        if ( isset( $fields['stock_quantity'] ) and is_numeric( $fields['stock_quantity'] ) and !isset( $fields['manage_stock'] ) ) {
+            $product->set_manage_stock( TRUE );
+        }
+        $choices = array(
+            'stock_status'       => wc_get_product_stock_status_options(),
+            'backorders'         => wc_get_product_backorder_options(),
+            'catalog_visibility' => wc_get_product_visibility_options(),
+            'tax_status'         => array(
+                'taxable'  => 'taxable',
+                'shipping' => 'shipping',
+                'none'     => 'none',
+            ),
+        );
+        foreach ( $fields as $field => $value ) {
+            # An empty cell only means something for what a product can do without
+            if ( $value === '' and !in_array( $field, array(
+                'sale_price',
+                'sku',
+                'weight',
+                'length',
+                'width',
+                'height',
+                'purchase_note',
+                'tax_class'
+            ), TRUE ) ) {
+                continue;
+            }
+            if ( $value !== '' and in_array( $field, self::PRODUCT_NUMBERS, TRUE ) and !is_numeric( $value ) ) {
+                $problems[] = sprintf( __( '"%s" is not a number.', 'wpgsi' ), $value ) . " (" . $field . ")";
+                continue;
+            }
+            if ( isset( $choices[$field] ) ) {
+                $choice = Wpgsi_Rules::post_status( $value, $choices[$field] );
+                if ( $choice === '' ) {
+                    $problems[] = sprintf( __( '"%s" is not possible here.', 'wpgsi' ), $value ) . " (" . $field . ")";
+                    continue;
+                }
+                $value = $choice;
+            }
+            if ( in_array( $field, array(
+                'manage_stock',
+                'featured',
+                'virtual',
+                'sold_individually'
+            ), TRUE ) ) {
+                $value = wc_string_to_bool( strtolower( $value ) );
+            }
+            try {
+                $product->{'set_' . $field}( $value );
+            } catch ( Exception $error ) {
+                $problems[] = $error->getMessage() . " (" . $field . ": " . $value . ")";
+            }
+        }
+        $product->save();
+        if ( $problems ) {
+            $this->common->wpgsi_log(
+                get_class( $this ),
+                __METHOD__,
+                "326",
+                "ERROR: product " . $productID . ": " . implode( ' ', $problems )
+            );
+        }
     }
 
     /**
@@ -662,46 +913,46 @@ class Wpgsi_Update {
                 # wp default post and page create and update
                 # For Post ID
                 if ( isset( $relatedData[1]['postID'] ) ) {
-                    $mainData['ID'] = ( !empty( $relatedData[1]['postID'] ) ? wp_kses_post( $relatedData[1]['postID'] ) : "" );
+                    $mainData['ID'] = $this->wpgsi_clean( $relatedData[1]['postID'] );
                 }
                 # Assigning one-to-one relations
                 # post_date relation,
                 if ( isset( $relatedData[1]['post_date'] ) ) {
-                    $mainData['post_date'] = ( !empty( $relatedData[1]['post_date'] ) ? wp_kses_post( $relatedData[1]['post_date'] ) : "" );
+                    $mainData['post_date'] = $this->wpgsi_clean( $relatedData[1]['post_date'] );
                 }
                 # Modified Date
                 # Need to add this
                 # Product Description relation || Content
                 if ( isset( $relatedData[1]['post_content'] ) ) {
-                    $mainData['post_content'] = ( !empty( $relatedData[1]['post_content'] ) ? wp_kses_post( $relatedData[1]['post_content'] ) : "" );
+                    $mainData['post_content'] = $this->wpgsi_clean( $relatedData[1]['post_content'] );
                 }
                 # Product post_title relation || Title
                 if ( isset( $relatedData[1]['post_title'] ) ) {
-                    $mainData['post_title'] = ( !empty( $relatedData[1]['post_title'] ) ? wp_kses_post( $relatedData[1]['post_title'] ) : "" );
+                    $mainData['post_title'] = $this->wpgsi_clean( $relatedData[1]['post_title'] );
                 }
                 # Product post_excerpt relation || Short description
                 if ( isset( $relatedData[1]['post_excerpt'] ) ) {
-                    $mainData['post_excerpt'] = ( !empty( $relatedData[1]['post_excerpt'] ) ? wp_kses_post( $relatedData[1]['post_excerpt'] ) : "" );
+                    $mainData['post_excerpt'] = $this->wpgsi_clean( $relatedData[1]['post_excerpt'] );
                 }
                 # Product post_status relation || post status
                 if ( isset( $relatedData[1]['post_status'] ) ) {
-                    $mainData['post_status'] = ( !empty( $relatedData[1]['post_status'] ) ? wp_kses_post( $relatedData[1]['post_status'] ) : "" );
+                    $mainData['post_status'] = $this->wpgsi_clean( $relatedData[1]['post_status'] );
                 }
                 # Product post_status relation  || comment status
                 if ( isset( $relatedData[1]['comment_status'] ) ) {
-                    $mainData['comment_status'] = ( !empty( $relatedData[1]['comment_status'] ) ? wp_kses_post( $relatedData[1]['comment_status'] ) : "" );
+                    $mainData['comment_status'] = $this->wpgsi_clean( $relatedData[1]['comment_status'] );
                 }
                 # Product post_type relation || Post type
                 if ( isset( $relatedData[1]['post_type'] ) ) {
-                    $mainData['post_type'] = ( !empty( $relatedData[1]['post_type'] ) ? wp_kses_post( $relatedData[1]['post_type'] ) : "" );
+                    $mainData['post_type'] = $this->wpgsi_clean( $relatedData[1]['post_type'] );
                 }
                 # Product menu_order relation || Menu order
                 if ( isset( $relatedData[1]['menu_order'] ) ) {
-                    $mainData['menu_order'] = ( !empty( $relatedData[1]['menu_order'] ) ? wp_kses_post( $relatedData[1]['menu_order'] ) : "" );
+                    $mainData['menu_order'] = $this->wpgsi_clean( $relatedData[1]['menu_order'] );
                 }
                 # post Categories.
                 if ( isset( $relatedData[1]['category'] ) ) {
-                    $mainData['category'] = ( !empty( $relatedData[1]['category'] ) ? wp_kses_post( $relatedData[1]['category'] ) : "" );
+                    $mainData['category'] = $this->wpgsi_clean( $relatedData[1]['category'] );
                 }
                 #--------------------------------------------------------   For meta data for post/page   -----------------------------------------------------------------
                 # The metaKeys functions return array(FALSE, "error text") when there are no keys, so check for an array
@@ -711,13 +962,13 @@ class Wpgsi_Update {
                 } elseif ( $post_excerpt['DataSourceID'] == 'wordpress_page' ) {
                     foreach ( $metaKeys[1] as $metaKey ) {
                         if ( isset( $relatedData[1][$metaKey] ) ) {
-                            $metaData[$metaKey] = ( !empty( $relatedData[1][$metaKey] ) ? wp_kses_post( $relatedData[1][$metaKey] ) : "" );
+                            $metaData[$metaKey] = $this->wpgsi_clean( $relatedData[1][$metaKey] );
                         }
                     }
                 } else {
                     foreach ( $metaKeys[1] as $metaKey ) {
                         if ( isset( $relatedData[1][$metaKey] ) ) {
-                            $metaData[$metaKey] = ( !empty( $relatedData[1][$metaKey] ) ? wp_kses_post( $relatedData[1][$metaKey] ) : "" );
+                            $metaData[$metaKey] = $this->wpgsi_clean( $relatedData[1][$metaKey] );
                         }
                     }
                 }
@@ -737,6 +988,10 @@ class Wpgsi_Update {
             } else {
                 # ola banana don't do anything,  Although code will not come this Fur,
             }
+            # Row 1 with the titles, or a line like "Total": there is text where the ID should be
+            if ( isset( $mainData['ID'] ) and $mainData['ID'] !== '' and !is_numeric( $mainData['ID'] ) ) {
+                continue;
+            }
             # Adding Every Row Data to Main POST ARRAY
             $processedData[] = array(
                 "mainData"  => $mainData,
@@ -748,6 +1003,8 @@ class Wpgsi_Update {
         # Setting Update List on the Site Option cache *** important without saving it will n
         update_option( 'wpgsi_remote_data', $processedData );
         update_option( 'wpgsi_integrationID', $Integration->ID );
+        # The automatic update (Wpgsi_Sync) waits while the menu of the sheet is updating the site
+        update_option( 'wpgsi_remote_time', time(), FALSE );
         # Fix: Save original status to restore it correctly after update
         # Save current status if original status hasn't been saved yet for this update cycle.
         $existing_original_status = get_option( 'wpgsi_integration_original_status' );
@@ -966,7 +1223,7 @@ class Wpgsi_Update {
                 # if tag is set than get the text and place that to the Holder
                 if ( isset( $dataArray["mainData"]['category'] ) ) {
                     if ( !empty( $dataArray["mainData"]['category'] ) ) {
-                        $categoryNamesArr = explode( ", ", $dataArray["mainData"]['category'] );
+                        $categoryNamesArr = $this->wpgsi_names( $dataArray["mainData"]['category'] );
                     }
                     unset($dataArray["mainData"]['category']);
                 }
@@ -991,7 +1248,7 @@ class Wpgsi_Update {
                     }
                 }
                 # Checking is there any post on the Given ID
-                if ( isset( $dataArray['mainData']['ID'] ) and !empty( $dataArray['mainData']['ID'] ) and is_int( $dataArray['mainData']['ID'] ) ) {
+                if ( isset( $dataArray['mainData']['ID'] ) and !empty( $dataArray['mainData']['ID'] ) and is_numeric( $dataArray['mainData']['ID'] ) ) {
                     # getting post by post ID
                     $post = get_post( $dataArray['mainData']['ID'], ARRAY_A );
                     # if ID is not set or empty then DELETE existing ID ***
@@ -1022,7 +1279,7 @@ class Wpgsi_Update {
                         continue;
                     }
                     # updating existing post
-                    $r = wp_update_post( $dataArray['mainData'] );
+                    $r = $this->wpgsi_save_post( $dataArray['mainData'] );
                     if ( is_wp_error( $r ) ) {
                         # Keeping the Log
                         $this->common->wpgsi_log(
@@ -1035,7 +1292,7 @@ class Wpgsi_Update {
                         $this->wpgsi_sheet_synced( 'post', $dataArray['mainData']['ID'] );
                         # user profile is updated now update the meta data
                         foreach ( $dataArray['metaData'] as $meta_key => $meta_value ) {
-                            update_post_meta( $dataArray['mainData']['ID'], $meta_key, $meta_value );
+                            update_post_meta( $dataArray['mainData']['ID'], $meta_key, wp_slash( $meta_value ) );
                         }
                         # Adding or Updating Categories
                         if ( !empty( $categoryNamesArr ) && function_exists( 'get_term_by' ) && function_exists( 'wp_set_post_terms' ) ) {
@@ -1060,7 +1317,7 @@ class Wpgsi_Update {
                     }
                 } else {
                     # check the argument list for creating a new user,
-                    $r = wp_insert_post( $dataArray['mainData'] );
+                    $r = $this->wpgsi_save_post( $dataArray['mainData'] );
                     # check is there any error
                     if ( is_wp_error( $r ) ) {
                         # Keeping the Log
@@ -1074,7 +1331,7 @@ class Wpgsi_Update {
                         $post = get_post( $r );
                         # insert user meta data
                         foreach ( $dataArray['metaData'] as $meta_key => $meta_value ) {
-                            update_post_meta( $post->ID, $meta_key, $meta_value );
+                            update_post_meta( $post->ID, $meta_key, wp_slash( $meta_value ) );
                         }
                         # Adding or Updating Categories
                         if ( !empty( $categoryNamesArr ) && function_exists( 'get_term_by' ) && function_exists( 'wp_set_post_terms' ) ) {
@@ -1135,13 +1392,15 @@ class Wpgsi_Update {
                 # tag txt to array
                 $tagsArr = [];
                 if ( !empty( $tagsTxt ) || $tagsTxt != "" ) {
-                    $tagsArr = explode( ", ", $tagsTxt );
+                    $tagsArr = $this->wpgsi_names( $tagsTxt );
                 }
+                $productFields = ( isset( $dataArray["mainData"]['wc'] ) ? $dataArray["mainData"]['wc'] : array() );
+                unset($dataArray["mainData"]['wc']);
                 # attributes text placeholder
                 $productAttributeArray = [];
                 if ( function_exists( 'wc_get_attribute_taxonomies' ) && function_exists( 'wc_get_product_terms' ) ) {
                     foreach ( wc_get_attribute_taxonomies() as $attribute ) {
-                        $productAttributeArray['pa_' . $attribute->attribute_name] = ( !empty( $dataArray["mainData"]['pa_' . $attribute->attribute_name] ) ? explode( ", ", $dataArray["mainData"]['pa_' . $attribute->attribute_name] ) : [] );
+                        $productAttributeArray['pa_' . $attribute->attribute_name] = ( !empty( $dataArray["mainData"]['pa_' . $attribute->attribute_name] ) ? $this->wpgsi_names( $dataArray["mainData"]['pa_' . $attribute->attribute_name] ) : [] );
                         unset($dataArray["mainData"]['pa_' . $attribute->attribute_name]);
                     }
                 }
@@ -1150,7 +1409,7 @@ class Wpgsi_Update {
                 # if tag is set than get the text and place that to the Holder
                 if ( isset( $dataArray["mainData"]['category'] ) ) {
                     if ( !empty( $dataArray["mainData"]['category'] ) ) {
-                        $product_category_names = explode( ", ", $dataArray["mainData"]['category'] );
+                        $product_category_names = $this->wpgsi_names( $dataArray["mainData"]['category'] );
                     }
                     unset($dataArray["mainData"]['category']);
                 }
@@ -1175,7 +1434,7 @@ class Wpgsi_Update {
                     }
                 }
                 # Checking is there any post on the Given ID
-                if ( isset( $dataArray['mainData']['ID'] ) and !empty( $dataArray['mainData']['ID'] ) and is_int( $dataArray['mainData']['ID'] ) ) {
+                if ( isset( $dataArray['mainData']['ID'] ) and !empty( $dataArray['mainData']['ID'] ) and is_numeric( $dataArray['mainData']['ID'] ) ) {
                     # getting post by post ID
                     $post = get_post( $dataArray['mainData']['ID'], ARRAY_A );
                     # if ID is not set or empty then DELETE existing ID ***
@@ -1206,7 +1465,7 @@ class Wpgsi_Update {
                         continue;
                     }
                     # updating existing post
-                    $r = wp_update_post( $dataArray['mainData'] );
+                    $r = $this->wpgsi_save_post( $dataArray['mainData'] );
                     if ( is_wp_error( $r ) ) {
                         # Keeping the Log
                         $this->common->wpgsi_log(
@@ -1219,8 +1478,9 @@ class Wpgsi_Update {
                         $this->wpgsi_sheet_synced( 'post', $dataArray['mainData']['ID'] );
                         # user profile is updated now update the meta data
                         foreach ( $dataArray['metaData'] as $meta_key => $meta_value ) {
-                            update_post_meta( $dataArray['mainData']['ID'], $meta_key, $meta_value );
+                            update_post_meta( $dataArray['mainData']['ID'], $meta_key, wp_slash( $meta_value ) );
                         }
+                        $this->wpgsi_save_product( $dataArray['mainData']['ID'], $productFields );
                     }
                     // Insert the tags
                     if ( !empty( $tagsArr ) ) {
@@ -1276,7 +1536,7 @@ class Wpgsi_Update {
                     }
                 } else {
                     # check the argument list for creating a new user,
-                    $r = wp_insert_post( $dataArray['mainData'] );
+                    $r = $this->wpgsi_save_post( $dataArray['mainData'] );
                     # check is there any error
                     if ( is_wp_error( $r ) ) {
                         # Keeping the Log
@@ -1290,8 +1550,9 @@ class Wpgsi_Update {
                         $post = get_post( $r );
                         # insert user meta data
                         foreach ( $dataArray['metaData'] as $meta_key => $meta_value ) {
-                            update_post_meta( $post->ID, $meta_key, $meta_value );
+                            update_post_meta( $post->ID, $meta_key, wp_slash( $meta_value ) );
                         }
+                        $this->wpgsi_save_product( $post->ID, $productFields );
                         # Insert the tags
                         if ( !empty( $tagsArr ) ) {
                             wp_set_object_terms(

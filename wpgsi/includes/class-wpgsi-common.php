@@ -107,9 +107,10 @@ class Wpgsi_Common {
 		$rtnArr = array();
 		# Looping starts 
 		foreach($relations as $key => $value){
-			if(isset($data[$value])){
+			# "--" is what the plugin writes when there is no value, so it changes nothing
+			if(isset($data[$value]) AND trim((string) $data[$value]) !== '--'){
 				# "{{field}}" and "{{field|format}}" both stand for "field"
-				$rtnArr[Wpgsi_Rules::relation_field($key)] = ($data[$value] == '--' )? '' : trim($data[$value] );
+				$rtnArr[Wpgsi_Rules::relation_field($key)] = trim((string) $data[$value]);
 			}
 		}
 		# This is The return 
@@ -250,6 +251,13 @@ class Wpgsi_Common {
 				'fail_delete'   => array('error', __('The integration could not be deleted. Please try again.', 'wpgsi')),
 				'fail_insert'   => array('error', __('The integration could not be saved. Please try again.', 'wpgsi')),
 				'no_capability' => array('error', __('You do not have permission to do this.', 'wpgsi')),
+				'sync_saved'    => array('success', __('Automatic update saved.', 'wpgsi')),
+				'sync_condition' => array('error', __('Nothing was saved: a condition is not complete. Fill it in, or remove it.', 'wpgsi')),
+				'sync_on'       => array('success', __('Automatic update is on. What you change in the sheet from now on updates this site.', 'wpgsi')),
+				'sync_off'      => array('success', __('Automatic update is off.', 'wpgsi')),
+				'sync_done'     => array('success', __('Your sheet was checked. The result is below.', 'wpgsi')),
+				'sync_failed'   => array('error', __('Your sheet could not be checked. The reason is below.', 'wpgsi')),
+				'sync_busy'     => array('warning', __('Another update is running right now. Try again in a minute.', 'wpgsi')),
 				'empty_edit_id' => array('error', $again),
 				'fail_empty_IntegrationTitle'      => array('error', __('Nothing was saved: the integration needs a name.', 'wpgsi')),
 				'fail_empty_DataSource'            => array('error', __('Nothing was saved: choose an event.', 'wpgsi')),

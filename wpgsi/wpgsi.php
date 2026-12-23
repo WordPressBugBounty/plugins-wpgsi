@@ -6,10 +6,12 @@
  * @package           Wpgsi
  *
  * @wordpress-plugin
- * Plugin Name:       Spreadsheet Integration – Google sheet Integration, Sync & Display.
+ * Plugin Name:       WPGSI: Spreadsheet Integration for Google Sheets, Contact Form 7 and WooCommerce
  * Plugin URI:        https://wordpress.org/plugins/wpgsi
- * Description:       Spreadsheet Integration, Connects WordPress events and most popular plugin with  Google Sheets via API. 
- * Version:           3.9.1
+ * Description:       Send WooCommerce orders and form entries to Google Sheets, update WordPress from a sheet, and show Google Sheets as tables.
+ * Version:           3.10.0
+ * Requires at least: 5.5.0
+ * Requires PHP:      7.0
  * Author:            javmah
  * License:           GPL-2.0+
  * License URI:       http://www.gnu.org/licenses/gpl-2.0.txt
@@ -48,7 +50,7 @@ if ( function_exists( 'wpgsi_fs' ) ) {
                     ),
                     'menu'             => array(
                         'slug'       => 'wpgsi',
-                        'first-path' => 'admin.php?page=wpgsi-settings',
+                        'first-path' => 'admin.php?page=wpgsi',
                         'support'    => false,
                     ),
                     'is_live'          => true,
@@ -75,7 +77,7 @@ if ( function_exists( 'wpgsi_fs' ) ) {
      * Start at version 1.0.0 and use SemVer - https://semver.org
      * Rename this for your plugin and update it as you release new versions.
      */
-    define( 'WPGSI_VERSION', '3.9.1' );
+    define( 'WPGSI_VERSION', '3.10.0' );
     /**
      * The code that runs during plugin activation.
      * This action is documented in includes/class-wpgsi-activator.php

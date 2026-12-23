@@ -132,7 +132,7 @@ esc_html_e( 'Good to know', 'wpgsi' );
 esc_html_e( 'A Google Sheet can also update your site: posts, pages and custom post types, users, products, orders and database tables. When the ID column is empty, a new item is made. Posts and pages are free, the rest is in the Professional version.', 'wpgsi' );
 ?></li>
 		<li><?php 
-esc_html_e( 'All WordPress events are free. Events of other plugins are in the Professional version, and you can try it for 7 days.', 'wpgsi' );
+esc_html_e( 'Events of WordPress, Contact Form 7 and WooCommerce (the main fields) are free. Events of other plugins are in the Professional version, and you can try it for 7 days.', 'wpgsi' );
 ?></li>
 		<li><?php 
 esc_html_e( 'No other service is in between: your site talks to Google directly.', 'wpgsi' );
@@ -153,9 +153,18 @@ if ( wpgsi_fs()->is_trial() || wpgsi_fs()->is_not_paying() ) {
 		<?php 
 }
 ?>
-		<a href="https://wordpress.org/support/plugin/wpgsi/reviews/?filter=5" target="_blank" rel="noopener noreferrer"><?php 
+		<a href="https://wordpress.org/support/plugin/wpgsi/reviews/#new-post" target="_blank" rel="noopener noreferrer"><?php 
 esc_html_e( 'Leave a review', 'wpgsi' );
 ?></a> &middot;
+		<?php 
+if ( !wpgsi_fs()->can_use_premium_code() ) {
+    ?>
+			<a href="https://wordpress.org/support/plugin/wpgsi/" target="_blank" rel="noopener noreferrer"><?php 
+    esc_html_e( 'Ask in the support forum', 'wpgsi' );
+    ?></a> &middot;
+		<?php 
+}
+?>
 		<a href="<?php 
 echo esc_url( admin_url( 'admin.php?page=wpgsi-contact' ) );
 ?>"><?php 

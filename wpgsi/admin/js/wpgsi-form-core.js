@@ -237,12 +237,59 @@
         return wanted.some(function(word){ return list.indexOf(word) !== -1; });
     }
 
+    // Labels that say too little (or the wrong thing) word by word, mostly of the Professional sources
+    var SAMPLES = {
+        'donation type': ['single', 'renewal', 'single'],
+        'form title': ['Help the school', 'Clean water', 'Help the school'],
+        'campaign': ['Spring campaign', 'Clean water', 'Spring campaign'],
+        'title (mr., ms.)': ['Ms.', 'Mr.', 'Ms.'],
+        'anonymous': ['no', 'no', 'yes'],
+        'payment mode': ['live', 'live', 'live'],
+        'account status': ['approved', 'awaiting_admin_review', 'approved'],
+        'previous account status': ['awaiting_admin_review', 'awaiting_email_confirmation', 'awaiting_admin_review'],
+        'course title': ['Baking for beginners', 'Spanish A1', 'Drawing'],
+        'lesson title': ['The first loaf', 'Numbers', 'Light and shadow'],
+        'quiz title': ['Flour and yeast', 'Test 1', 'Final test'],
+        'instructor': ['Lena Brandt', 'Marco Diaz', 'Lena Brandt'],
+        'result': ['pass', 'fail', 'pass'],
+        'earned marks': ['8', '4', '9'],
+        'total marks': ['10', '10', '10'],
+        'percentage': ['80', '40', '90'],
+        'questions': ['10', '10', '10'],
+        'answered questions': ['10', '9', '10'],
+        'booking type': ['appointment', 'appointment', 'event'],
+        'service / event name': ['Haircut', 'Massage', 'Yoga class'],
+        'booking status': ['approved', 'pending', 'approved'],
+        'number of people': ['1', '2', '1'],
+        'employee': ['Lena Brandt', 'Marco Diaz', 'Lena Brandt'],
+        'location': ['Main street', 'Station', 'Main street'],
+        'coupon': ['SPRING10', '', ''],
+        'discount code': ['SPRING10', '', ''],
+        'membership level': ['Gold', 'Silver', 'Gold'],
+        'membership status': ['active', 'active', 'cancelled'],
+        'billing period': ['1 Month', '1 Year', '1 Month'],
+        'initial payment': ['25', '0', '25'],
+        'order code': ['A1B2C3D4E5', 'F6G7H8J9K0', 'L1M2N3P4Q5'],
+        'payment gateway': ['stripe', 'paypal', 'stripe'],
+        'payment type': ['Card', 'PayPal', 'Card'],
+        'billing street': ['12 Lake Road', 'Hauptstrasse 5', '8 Orchard Road']
+    };
+    // Labels of moments: date and time
+    var MOMENTS = ['start', 'end', 'started', 'finished', 'booked at'];
+
     // A made-up value that looks right for the field. n is the example number: 0, 1 or 2.
     function sampleValue(field, label, n){
+        var name = decodeTitle(label).trim().toLowerCase();
         var w    = words(field).concat(words(label));
         var last = w[w.length - 1];
         var year = new Date().getFullYear();
         var days = ['01-12', '01-13', '01-15'], times = ['09:14', '11:32', '16:05'];
+        if(has(SAMPLES, name)){
+            return SAMPLES[name][n];
+        }
+        if(MOMENTS.indexOf(name) !== -1){
+            return year + '-' + days[n] + ' ' + times[n];
+        }
         if(any(w, ['password', 'pass'])){
             return '******';
         }
@@ -535,8 +582,54 @@
         [/^everest_/, 'Everest Forms', /^everest forms\s*-\s*/i],
         [/^mepr_/, 'MemberPress', /^memberpress\s*-\s*/i],
         [/^ld_/, 'LearnDash', /^learndash\s*-\s*/i],
-        [/^edd_/, 'Easy Digital Downloads', /^easy digital downloads\s*-\s*/i]
+        [/^edd_/, 'Easy Digital Downloads', /^easy digital downloads\s*-\s*/i],
+        [/^give_/, 'GiveWP', /^givewp\s*-\s*/i],
+        [/^um_/, 'Ultimate Member', /^ultimate member\s*-\s*/i],
+        [/^tutor_/, 'Tutor LMS', /^tutor lms\s*-\s*/i],
+        [/^amelia_/, 'Amelia', /^amelia\s*-\s*/i],
+        [/^pmpro_/, 'Paid Memberships Pro', /^paid memberships pro\s*-\s*/i]
     ];
+
+    // Two events of the same plugin (or two of custom post types)
+    function sameSource(one, two){
+        return [/^cpt_/].concat(GROUPS.map(function(group){ return group[0]; })).some(function(pattern){
+            return pattern.test(one || '') && pattern.test(two || '');
+        });
+    }
+
+    // Another event of the same plugin was chosen: what fits its fields stays. state: {Relations, formats, upsertKey, conditions, routingField}.
+    // A cell with a field the new event doesn't have is cleared. A condition stays without its field, so the form asks for a new one
+    // before saving: dropping it would send more rows than before. "kept" and "cleared" count the cells.
+    function keepFields(state, fields, formatLabels){
+        var result = {Relations: {}, formats: {}, upsertKey: '', conditions: [], routingField: '', kept: 0, cleared: 0};
+        for(var letter in state.Relations){
+            var text = relationText(state.Relations[letter]);
+            if(text.trim() === ''){
+                continue;
+            }
+            var fits = (text.match(/\{\{[^{}]+\}\}/g) || []).every(function(match){
+                var parsed = parsePlaceholder(match.slice(2, -2), fields, formatLabels);
+                return !! parsed && has(fields, parsed.field);
+            });
+            if(! fits){
+                result.cleared++;
+                continue;
+            }
+            result.kept++;
+            result.Relations[letter] = text;
+            if(has(state.formats, letter)){
+                result.formats[letter] = state.formats[letter];
+            }
+            if(state.upsertKey === letter){
+                result.upsertKey = letter;
+            }
+        }
+        result.conditions = (state.conditions || []).map(function(condition){
+            return Object.assign({}, condition, {field: has(fields, condition.field) ? condition.field : ''});
+        });
+        result.routingField = has(fields, state.routingField) ? state.routingField : '';
+        return result;
+    }
 
     // Field list in groups, so 90 order fields are easy to look through: [{label, items: [{id, label}]}].
     // Short lists stay one group without a heading. names: main, billing, shipping, items, dates, meta (with %s).
@@ -592,6 +685,11 @@
         return /^(wordpress_(?!.*comment)|wc-|cpt_)/.test(id || '') || /^database table\s/i.test(name || '');
     }
 
+    // Events that are only sent with a licence: all but WordPress, WooCommerce (main fields) and Contact Form 7
+    function needsLicence(id){
+        return !! id && ! /^(wordpress_|wc-|cf7_)/.test(id);
+    }
+
     // Event list for the picker: [{label: 'WooCommerce', items: [{value, label}]}]. Unknown events go to "other".
     // Custom post types and database tables can be very many, so they come last.
     function groupEvents(events, otherLabel, databaseLabel, typesLabel){
@@ -637,6 +735,8 @@
         activeConditions: activeConditions,
         checkConditions: checkConditions,
         sampleValue: sampleValue,
+        sameSource: sameSource,
+        keepFields: keepFields,
         exampleEvents: exampleEvents,
         matchColumns: matchColumns,
         columnMoves: columnMoves,
@@ -645,6 +745,7 @@
         groupFields: groupFields,
         fieldLabel: fieldLabel,
         markSameNames: markSameNames,
-        canSyncBack: canSyncBack
+        canSyncBack: canSyncBack,
+        needsLicence: needsLicence
     };
 });

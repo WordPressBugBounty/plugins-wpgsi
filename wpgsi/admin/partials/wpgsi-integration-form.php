@@ -128,6 +128,22 @@ esc_html_e( 'on the tab', 'wpgsi' );
 ?> <strong>{{ TargetTab }}</strong></span>
 				<span class="spinner" :class="{ 'is-active': Loading || Sending || Refreshing }"></span>
 			</div>
+			<?php 
+if ( !wpgsi_fs()->can_use_premium_code() ) {
+    ?>
+				<p class="wpgsi-licence-note" v-if="NeedsLicence">
+					<?php 
+    esc_html_e( 'Events of this plugin are sent by the Professional version only. You can save this integration, but no rows are added without a licence.', 'wpgsi' );
+    ?>
+					<a href="<?php 
+    echo esc_url( wpgsi_fs()->get_upgrade_url() );
+    ?>"><?php 
+    esc_html_e( 'See the Professional version', 'wpgsi' );
+    ?></a>
+				</p>
+			<?php 
+}
+?>
 
 			<!-- Toolbar -->
 			<div class="wpgsi-toolbar">
@@ -282,6 +298,39 @@ echo esc_js( __( 'Remove', 'wpgsi' ) );
 								<p v-if="! FieldList.length">{{ Text.nothingFound }}</p>
 							</div>
 						</template>
+						<?php 
+if ( !wpgsi_fs()->can_use_premium_code() and is_object( $this->welcome ) ) {
+    ?>
+							<details class="wpgsi-more">
+								<summary><?php 
+    esc_html_e( 'More with Professional', 'wpgsi' );
+    ?></summary>
+								<ul>
+									<li><?php 
+    esc_html_e( 'Update the row that is already in the sheet, like an order that changes its status', 'wpgsi' );
+    ?></li>
+									<li><?php 
+    esc_html_e( 'Only send what fits your conditions', 'wpgsi' );
+    ?></li>
+									<li><?php 
+    esc_html_e( 'A new tab every month, or one for every value of a field', 'wpgsi' );
+    ?></li>
+									<li><?php 
+    esc_html_e( 'Formats for money, dates and names', 'wpgsi' );
+    ?></li>
+									<li><?php 
+    esc_html_e( 'Send the orders, posts and users you already have', 'wpgsi' );
+    ?></li>
+								</ul>
+								<a href="<?php 
+    echo esc_url( $this->welcome->upgrade_url() );
+    ?>" target="_blank"><?php 
+    echo esc_html( $this->welcome->upgrade_label() );
+    ?></a>
+							</details>
+						<?php 
+}
+?>
 					</div>
 
 					<?php 

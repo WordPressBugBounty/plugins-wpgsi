@@ -46,7 +46,7 @@ class Wpgsi {
 		if(defined('WPGSI_VERSION')){
 			$this->version = WPGSI_VERSION;
 		} else {
-			$this->version = '3.9.1';
+			$this->version = '3.10.0';
 		}
 
 		$this->plugin_name = 'wpgsi';
@@ -88,7 +88,8 @@ class Wpgsi {
 		require_once plugin_dir_path(dirname( __FILE__ )) . 'includes/class-wpgsi-store.php';
 
 		/**
-		 * Extra data sources: Elementor, Jetpack, Everest Forms, MemberPress, LearnDash, EDD, WooCommerce Subscriptions.
+		 * Extra data sources: Elementor, Jetpack, Everest Forms, MemberPress, LearnDash, EDD, WooCommerce Subscriptions,
+		 * GiveWP, Ultimate Member, Tutor LMS, Amelia, Paid Memberships Pro.
 		*/
 		require_once plugin_dir_path(dirname( __FILE__ )) . 'includes/class-wpgsi-sources.php';
 
@@ -113,6 +114,11 @@ class Wpgsi {
 		require_once plugin_dir_path(dirname( __FILE__ )) . 'admin/class-wpgsi-admin.php';
 
 		/**
+		 * First steps for new users, and the card under the list (review request, Professional version).
+		*/
+		require_once plugin_dir_path(dirname( __FILE__ )) . 'admin/class-wpgsi-welcome.php';
+
+		/**
 		 * The class responsible for defining all actions that occur in the admin area.
 		*/
 		require_once plugin_dir_path(dirname( __FILE__ )) . 'admin/class-wpgsi-settings.php';
@@ -121,6 +127,11 @@ class Wpgsi {
 		 * The class responsible for defining all actions that occur in the admin area.
 		*/
 		require_once plugin_dir_path(dirname( __FILE__ )) . 'admin/class-wpgsi-update.php';
+
+		/**
+		 * Automatic update: the Google Sheet updates the site on a schedule.
+		*/
+		require_once plugin_dir_path(dirname( __FILE__ )) . 'admin/class-wpgsi-sync.php';
 
 		/**
 		 * This Class is Responsible for Displaying the All the Google Sheet to User selected PAGE or POST 
@@ -203,10 +214,42 @@ class Wpgsi {
 		$this->loader->add_action('learndash_quiz_completed', 					$wpgsi_sources, 'wpgsi_ld_quiz_completed', 30, 2);							# LearnDash quiz completed
 		$this->loader->add_action('edd_complete_purchase', 						$wpgsi_sources, 'wpgsi_edd_purchase', 30, 1);								# Easy Digital Downloads purchase
 		$this->loader->add_action('woocommerce_subscription_status_updated', 	$wpgsi_sources, 'wpgsi_wcs_status', 30, 3);									# WooCommerce Subscriptions status
+		$this->loader->add_action('give_insert_payment',                          	$wpgsi_sources, 'wpgsi_give_new', 30, 1);	# GiveWP new donation
+		$this->loader->add_action('give_complete_donation',                       	$wpgsi_sources, 'wpgsi_give_completed', 30, 1);	# GiveWP donation completed
+		$this->loader->add_action('give_update_payment_status',                   	$wpgsi_sources, 'wpgsi_give_status', 30, 3);	# GiveWP donation status
+		$this->loader->add_action('um_registration_complete',                     	$wpgsi_sources, 'wpgsi_um_registration', 30, 3);	# Ultimate Member registration (before its redirect at 100)
+		$this->loader->add_action('um_user_after_updating_profile',               	$wpgsi_sources, 'wpgsi_um_profile', 30, 2);	# Ultimate Member profile
+		$this->loader->add_action('um_after_user_account_updated',                	$wpgsi_sources, 'wpgsi_um_account', 30, 1);	# Ultimate Member account page
+		$this->loader->add_action('um_after_user_status_is_changed',              	$wpgsi_sources, 'wpgsi_um_status', 30, 3);	# Ultimate Member account status
+		$this->loader->add_action('tutor_after_enrolled',                         	$wpgsi_sources, 'wpgsi_tutor_enrolled', 30, 3);	# Tutor LMS enrolled
+		$this->loader->add_action('tutor_lesson_completed_after',                 	$wpgsi_sources, 'wpgsi_tutor_lesson', 30, 2);	# Tutor LMS lesson completed
+		$this->loader->add_action('tutor_course_complete_after',                  	$wpgsi_sources, 'wpgsi_tutor_course_completed', 30, 2);	# Tutor LMS course completed
+		$this->loader->add_action('tutor_quiz/attempt_ended',                     	$wpgsi_sources, 'wpgsi_tutor_quiz', 30, 1);	# Tutor LMS quiz finished
+		$this->loader->add_action('tutor_quiz_timeout',                           	$wpgsi_sources, 'wpgsi_tutor_quiz', 30, 1);	# Tutor LMS quiz: time is up
+		$this->loader->add_action('tutor_quiz/attempt/graded',                    	$wpgsi_sources, 'wpgsi_tutor_quiz_reviewed', 30, 1);	# Tutor LMS quiz reviewed
+		$this->loader->add_action('amelia_after_booking_added',                   	$wpgsi_sources, 'wpgsi_amelia_booked', 30, 1);	# Amelia booking on the website
+		$this->loader->add_action('amelia_after_appointment_added',               	$wpgsi_sources, 'wpgsi_amelia_appointment_added', 30, 1);	# Amelia appointment added by the staff
+		$this->loader->add_action('amelia_after_appointment_updated',             	$wpgsi_sources, 'wpgsi_amelia_appointment_updated', 30, 2);	# Amelia appointment form saved
+		$this->loader->add_action('amelia_after_appointment_status_updated',      	$wpgsi_sources, 'wpgsi_amelia_appointment_status', 30, 2);	# Amelia status of an appointment
+		$this->loader->add_action('amelia_after_booking_canceled',                	$wpgsi_sources, 'wpgsi_amelia_canceled', 30, 1);	# Amelia booking canceled
+		$this->loader->add_action('amelia_after_booking_approved',                	$wpgsi_sources, 'wpgsi_amelia_status', 30, 1);	# Amelia booking status
+		$this->loader->add_action('amelia_after_booking_pending',                 	$wpgsi_sources, 'wpgsi_amelia_status', 30, 1);	# Amelia booking status
+		$this->loader->add_action('amelia_after_booking_rejected',                	$wpgsi_sources, 'wpgsi_amelia_status', 30, 1);	# Amelia booking status
+		$this->loader->add_action('amelia_after_booking_no-show',                 	$wpgsi_sources, 'wpgsi_amelia_status', 30, 1);	# Amelia booking status
+		$this->loader->add_action('amelia_after_booking_waiting',                 	$wpgsi_sources, 'wpgsi_amelia_status', 30, 1);	# Amelia booking status
+		$this->loader->add_action('amelia_after_booking_rescheduled',             	$wpgsi_sources, 'wpgsi_amelia_rescheduled', 30, 2);	# Amelia booking moved
+		$this->loader->add_action('pmpro_after_checkout',                         	$wpgsi_sources, 'wpgsi_pmpro_checkout', 30, 2);	# Paid Memberships Pro checkout
+		$this->loader->add_action('pmpro_subscription_payment_completed',         	$wpgsi_sources, 'wpgsi_pmpro_payment', 30, 1);	# Paid Memberships Pro recurring payment
+		$this->loader->add_action('pmpro_subscription_payment_failed',            	$wpgsi_sources, 'wpgsi_pmpro_failed', 30, 1);	# Paid Memberships Pro failed payment
+		$this->loader->add_action('pmpro_order_status_refunded',                  	$wpgsi_sources, 'wpgsi_pmpro_refunded', 30, 1);	# Paid Memberships Pro refund
+		$this->loader->add_action('pmpro_after_change_membership_level',          	$wpgsi_sources, 'wpgsi_pmpro_level', 30, 3);	# Paid Memberships Pro level given, cancelled, expired
+		$this->loader->add_action('shutdown',                                     	$wpgsi_sources, 'wpgsi_send_new', 295);	# New GiveWP donations and Ultimate Member registrations of this request (before the queue is sent at 400)
 
 		$plugin_admin = new Wpgsi_Admin($this->get_plugin_name(), $this->get_version(), $googleSheet, $common);
 		$plugin_admin->wpgsi_events = $wpgsi_events;
 		$plugin_admin->sources = $wpgsi_sources;
+		$plugin_admin->welcome = new Wpgsi_Welcome($common);
+		$this->loader->add_action('admin_post_wpgsi_close_card', 				$plugin_admin->welcome, 'wpgsi_close_card');								# "Do not show again" of the card under the list
 		$this->loader->add_action('init', 										$plugin_admin, 'wpgsi_customPostType');										# creating custom post type on wpgsiIntegration
 		$this->loader->add_action('admin_enqueue_scripts', 						$plugin_admin, 'wpgsi_enqueue_styles',	50);								# enqueue style sheet 
 		$this->loader->add_action('admin_enqueue_scripts', 						$plugin_admin, 'wpgsi_enqueue_scripts',	50);								# enqueue_scripts Javascript 
@@ -241,6 +284,14 @@ class Wpgsi {
 		$this->loader->add_action('profile_update',  							$wpgsi_update, 'wpgsi_user_modified', 10, 1);								# Two-way sync: users have no modified date of their own
 		$this->loader->add_action('rest_api_init',  							$wpgsi_update, 'wpgsi_register_rest_route');								# Registering REST END Point, This Hook Will register Two Hooks, Two End point.  -accept -updates
 		$this->loader->add_action('admin_notices',  							$wpgsi_update, 'wpgsi_update_notices');										# Admin notice  For test And Debug 	
+		# Automatic update: the sheet updates the site on a schedule
+		$wpgsi_sync = new Wpgsi_Sync($googleSheet, $wpgsi_update, $plugin_admin, $common);
+		$plugin_admin->sync = $wpgsi_sync;
+		$this->loader->add_action('init',										$wpgsi_sync, 'wpgsi_sync_schedule');
+		$this->loader->add_action('wpgsi_sheet_sync',							$wpgsi_sync, 'wpgsi_sync_cron');											# WP-Cron, every minute: integrations whose time has come
+		$this->loader->add_action('admin_post_wpgsi_save_sync',					$wpgsi_sync, 'wpgsi_save_sync');											# Save the schedule
+		$this->loader->add_action('admin_post_wpgsi_sync_now',					$wpgsi_sync, 'wpgsi_sync_now');												# "Check now"
+		$this->loader->add_action('wp_ajax_wpgsi_test_conditions',				$wpgsi_sync, 'wpgsi_test_conditions');										# AJAX  || which rows of the sheet fit the conditions
 		
 		$wpgsi_show = new Wpgsi_Show($this->get_plugin_name(), $this->get_version(), $googleSheet, $plugin_admin, $common);							        # POST type update
 		$this->loader->add_action('admin_enqueue_scripts', 						$wpgsi_show, 'wpgsi_show_enqueue_scripts',50);								# enqueue_scripts Javascript 

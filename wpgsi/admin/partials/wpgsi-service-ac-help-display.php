@@ -216,10 +216,10 @@ $allowed = array('b' => array(), 'code' => array(), 'a' => array('href' => array
 		<div class="wpgsi-guide-step">
 			<h2><?php esc_html_e('Video', 'wpgsi'); ?></h2>
 			<p>
-				<?php esc_html_e('The video shows the same steps, but with an older design of the Google pages.', 'wpgsi'); ?>
-				<a href="https://youtu.be/ylUE1t3bkqs" target="_blank" rel="noopener"><?php esc_html_e('Open it on YouTube', 'wpgsi'); ?></a>
+				<?php esc_html_e('The video shows the same steps in 2 minutes.', 'wpgsi'); ?>
+				<a href="https://youtu.be/EkBZoeV6me0" target="_blank" rel="noopener"><?php esc_html_e('Open it on YouTube', 'wpgsi'); ?></a>
 			</p>
-			<iframe title="<?php esc_attr_e('Video', 'wpgsi'); ?>" width="560" height="315" src="https://www.youtube.com/embed/ylUE1t3bkqs" allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+			<iframe title="<?php esc_attr_e('Video', 'wpgsi'); ?>" width="560" height="315" src="https://www.youtube.com/embed/EkBZoeV6me0" allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
 		</div>
 	</div>
 </div>

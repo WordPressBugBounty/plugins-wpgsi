@@ -744,6 +744,81 @@ class Wpgsi_Google_Sheet {
 	}
 
 	/**
+	 * Reads a tab, or a part of it, as plain texts: numbers without thousands separators or currency, dates as shown.
+	 * Not encoded for HTML (wpgsi_googleWorksheetData() is, for tables on the site).
+	 * @since    3.10.0
+	 * @param    string    $spreadsheetID
+	 * @param    string    $worksheetName
+	 * @param    string    $cells           For example "A5:F5", empty for the whole tab.
+	 * @return   array     array(TRUE, rows) | array(FALSE, error message, http code)
+	 */
+	public function wpgsi_read_rows($spreadsheetID = '', $worksheetName = '', $cells = ''){
+		$token = $this->wpgsi_token();
+		if(! isset($token['access_token'])){
+			return array(FALSE, "ERROR: no valid Google token. Check the Settings page.", 0);
+		}
+		$range   = "'" . str_replace("'", "''", $worksheetName) . "'" . ($cells !== '' ? "!" . $cells : '');
+		$url     = "https://sheets.googleapis.com/v4/spreadsheets/" . $spreadsheetID . "/values/" . rawurlencode($range) . "?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=FORMATTED_STRING";
+		$request = wp_remote_get($url, array('headers' => array('Authorization' => 'Bearer ' . $token['access_token']), 'timeout' => 20));
+		$code    = (! is_wp_error($request) AND isset($request['response']['code'])) ? (int) $request['response']['code'] : 0;
+		$body    = ($code == 200) ? json_decode($request['body'], TRUE) : NULL;
+		if(! is_array($body)){
+			return array(FALSE, "ERROR: " . $this->wpgsi_error_text($code, $request), $code);
+		}
+		$rows = array();
+		foreach((isset($body['values']) AND is_array($body['values'])) ? $body['values'] : array() as $row){
+			$rows[] = array_map(function($cell){
+				return is_bool($cell) ? ($cell ? 'TRUE' : 'FALSE') : (string) $cell;
+			}, $row);
+		}
+		return array(TRUE, $rows);
+	}
+
+	/**
+	 * Language and country of a spreadsheet, like en_US: it decides if 05/06/2026 is 5 June or May 6. Remembered for a day.
+	 * @since    3.10.0
+	 * @return   string    '' when Google does not answer.
+	 */
+	public function wpgsi_sheet_locale($spreadsheetID = ''){
+		$key    = 'wpgsi_locale_' . md5($spreadsheetID);
+		$locale = get_transient($key);
+		if($locale !== FALSE){
+			return $locale;
+		}
+		$token = $this->wpgsi_token();
+		if(! isset($token['access_token'])){
+			return '';
+		}
+		$request = wp_remote_get("https://sheets.googleapis.com/v4/spreadsheets/" . $spreadsheetID . "?fields=properties.locale", array('headers' => array('Authorization' => 'Bearer ' . $token['access_token']), 'timeout' => 20));
+		$body    = (wp_remote_retrieve_response_code($request) == 200) ? json_decode(wp_remote_retrieve_body($request), TRUE) : NULL;
+		if(! isset($body['properties']['locale'])){
+			return '';
+		}
+		set_transient($key, $body['properties']['locale'], DAY_IN_SECONDS);
+		return $body['properties']['locale'];
+	}
+
+	/**
+	 * Writes one cell, for example the ID of an item that was made from a row.
+	 * @since    3.10.0
+	 * @return   array     array(bool, message, http code)
+	 */
+	public function wpgsi_write_cell($spreadsheetID = '', $worksheetName = '', $cell = '', $value = ''){
+		$token = $this->wpgsi_token();
+		if(! isset($token['access_token'])){
+			return array(FALSE, "ERROR: no valid Google token. Check the Settings page.", 0);
+		}
+		$range  = "'" . str_replace("'", "''", $worksheetName) . "'!" . $cell;
+		$return = wp_remote_request("https://sheets.googleapis.com/v4/spreadsheets/" . $spreadsheetID . "/values/" . rawurlencode($range) . "?valueInputOption=RAW", array(
+			'method'  => 'PUT',
+			'headers' => array('Authorization' => 'Bearer ' . $token['access_token'], 'Content-Type' => 'application/json'),
+			'body'    => json_encode(array("range" => $range, "majorDimension" => "ROWS", "values" => array(array($value)))),
+			'timeout' => 20,
+		));
+		return $this->wpgsi_response($return, __METHOD__, "343", "cell " . $cell . " is now " . $value);
+	}
+
+	/**
 	 * Turns a Google response into array(bool, message, http code) and logs errors.
 	 * @since    3.9.0
 	 */

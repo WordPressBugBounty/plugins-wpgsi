@@ -316,6 +316,14 @@ class Wpgsi_Settings {
 									$ok = FALSE;
 								}
 							}
+							# Automatic update from the sheet
+							if(Wpgsi_Sync::is_on($integration['IntegrationID'])){
+								$sync     = Wpgsi_Sync::last_result($integration['IntegrationID']);
+								$details .= "<br><span class='description'>" . esc_html__('Automatic update from the sheet', 'wpgsi') . ": " . esc_html(Wpgsi_Sync::when_text($integration['IntegrationID'])) . ($sync ? " — " . esc_html($sync['message']) : '') . "</span>";
+								if($sync AND ! $sync['ok']){
+									$ok = FALSE;
+								}
+							}
 							$title = "<a href='" . esc_url(admin_url('admin.php?page=wpgsi&action=edit&id=' . absint($integration['IntegrationID']))) . "'>" . esc_html(get_the_title($integration['IntegrationID'])) . "</a>";
 							if($integration['Status'] != 'publish'){
 								$title .= "<br><span class='description'>" . esc_html__('Switched off', 'wpgsi') . "</span>";

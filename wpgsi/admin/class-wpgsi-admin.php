@@ -98,7 +98,13 @@ class Wpgsi_Admin {
     public $wpgsi_events;
 
     /**
-     * Extra data sources (Elementor, Jetpack, Everest, MemberPress, LearnDash, EDD, WooCommerce Subscriptions).
+     * First steps and the card under the list (Wpgsi_Welcome), set from class-wpgsi.php.
+     * @since    3.10.0
+     */
+    public $welcome;
+
+    /**
+     * Extra data sources (see Wpgsi_Sources: Elementor, Jetpack, LearnDash, GiveWP, Amelia ...).
      * @since    3.9.0
      * @var      object
      */
@@ -110,6 +116,20 @@ class Wpgsi_Admin {
      * @var      int
      */
     public $backfillIntegrationID = 0;
+
+    /**
+     * Integrations whose sheet is updating the site in this request: those changes are not sent back to the sheet.
+     * @since    3.10.0
+     * @var      array    integration ID => TRUE
+     */
+    public $syncingIntegrations = array();
+
+    /**
+     * The automatic update from the sheet, set in class-wpgsi.php.
+     * @since    3.10.0
+     * @var      Wpgsi_Sync
+     */
+    public $sync;
 
     /**
      * TRUE when this request queued rows, so they are sent at shutdown.
@@ -592,6 +612,7 @@ class Wpgsi_Admin {
                     "FormatLabels"       => json_encode( $this->wpgsi_format_labels() ),
                     "FieldFormats"       => $this->wpgsi_field_formats_enabled(),
                     "Text"               => json_encode( $this->wpgsi_form_texts() ),
+                    "StartEvent"         => ( (isset( $_GET['event'] ) and is_string( $_GET['event'] )) ? sanitize_text_field( wp_unslash( $_GET['event'] ) ) : '' ),
                 );
             }
             # Localizing js data to the script
@@ -782,7 +803,8 @@ class Wpgsi_Admin {
         echo "<a href='" . esc_url( admin_url( 'admin.php?page=wpgsi&action=new' ) ) . "' class='page-title-action'>" . esc_html__( 'Add integration', 'wpgsi' ) . "</a>";
         echo "<hr class='wp-header-end'>";
         # if credentials is empty; Show this message to create credential.
-        if ( !$credential ) {
+        $first = (is_object( $this->welcome ) and !$wpgsi_table->get_pagination_arg( 'total_items' ));
+        if ( !$credential and !$first ) {
             $this->common->wpgsi_no_credential_notice();
         }
         if ( $wpgsi_table->deleted ) {
@@ -793,6 +815,13 @@ class Wpgsi_Admin {
                 'wpgsi'
             ), $wpgsi_table->deleted ) ) . "</p></div>";
         }
+        # No integration yet: the first steps instead of an empty table
+        if ( $first ) {
+            $this->welcome->wpgsi_steps( $this->events );
+            echo "</div>";
+            $this->common->wpgsi_refresh_integrations();
+            return;
+        }
         # Results of the switches and of "Send test row" (admin/js/wpgsi-list.js)
         echo "<div id='wpgsi-list-message' class='notice inline' role='status' hidden><p></p></div>";
         # Forms are NOT created automatically, so you need to wrap the table in one to use features like bulk actions
@@ -802,6 +831,9 @@ class Wpgsi_Admin {
         echo "<input type='hidden' name='wpgsi_nonce' value='" . wp_create_nonce( 'wpgsi_nonce_bulk_action' ) . "' />";
         $wpgsi_table->display();
         echo "</form>";
+        if ( is_object( $this->welcome ) ) {
+            $this->welcome->wpgsi_card();
+        }
         echo "</div>";
         $this->common->wpgsi_refresh_integrations();
     }
@@ -814,7 +846,7 @@ class Wpgsi_Admin {
     public function wpgsi_new_integration() {
         # No fsockopen() test any more (since 3.9.0); a failed spreadsheet list is reported instead
         $this->wpgsi_spreadsheets_notice();
-        require_once plugin_dir_path( dirname( __FILE__ ) ) . 'admin/partials/wpgsi-new-integration-display.php';
+        require plugin_dir_path( dirname( __FILE__ ) ) . 'admin/partials/wpgsi-new-integration-display.php';
     }
 
     /**
@@ -870,6 +902,7 @@ class Wpgsi_Admin {
             'notSaved'           => __( 'Not saved yet', 'wpgsi' ),
             'saveFirst'          => __( 'Save first: the test uses the saved integration', 'wpgsi' ),
             'matched'            => __( 'Columns filled: %s. Check them before saving.', 'wpgsi' ),
+            'eventKept'          => __( 'Columns kept: %1$s, cleared: %2$s. Check the row and the rules.', 'wpgsi' ),
             'matchedNone'        => __( 'No empty column has a title that fits a field.', 'wpgsi' ),
             'needEvent'          => __( 'Choose an event first.', 'wpgsi' ),
             'needSpreadsheet'    => __( 'Choose a spreadsheet first.', 'wpgsi' ),
@@ -1137,11 +1170,10 @@ class Wpgsi_Admin {
      * @since    3.7.4
      */
     public function wpgsi_action_link( $links_array, $plugin_file_name ) {
-        # check and balance
-        if ( $plugin_file_name == 'wpgsi/wpgsi.php' ) {
-            $links_array[] = '<a href="' . esc_url( get_admin_url( null, 'admin.php?page=wpgsi' ) ) . '">Settings</a>';
+        # This plugin, whatever its folder is called (the Professional version has another one)
+        if ( $plugin_file_name === plugin_basename( dirname( __DIR__ ) . '/wpgsi.php' ) ) {
+            array_unshift( $links_array, '<a href="' . esc_url( admin_url( 'admin.php?page=wpgsi' ) ) . '">' . esc_html__( 'Integrations', 'wpgsi' ) . '</a>', '<a href="' . esc_url( admin_url( 'admin.php?page=wpgsi-settings' ) ) . '">' . esc_html__( 'Settings', 'wpgsi' ) . '</a>' );
         }
-        #
         return $links_array;
     }
 
@@ -1520,7 +1552,7 @@ class Wpgsi_Admin {
         if ( $this->database_tables_and_columns()[0] and isset( $this->database_tables_and_columns()[1][$_POST['DataSourceID']] ) ) {
             $IntegrationPlatform = "database";
         }
-        # For the extra sources (Elementor, Jetpack, Everest Forms, MemberPress, LearnDash, EDD, WooCommerce Subscriptions)
+        # For the extra sources, see Wpgsi_Sources
         if ( empty( $IntegrationPlatform ) and is_object( $this->sources ) ) {
             $extraSources = $this->sources->wpgsi_sources();
             if ( isset( $extraSources[3][$_POST['DataSourceID']] ) ) {
@@ -1810,6 +1842,10 @@ class Wpgsi_Admin {
             if ( $this->backfillIntegrationID and $integration->ID != $this->backfillIntegrationID ) {
                 continue;
             }
+            # The change comes from the sheet of this integration
+            if ( isset( $this->syncingIntegrations[$integration->ID] ) ) {
+                continue;
+            }
             #
             $post_content = json_decode( $integration->post_content, TRUE );
             $post_excerpt = json_decode( $integration->post_excerpt, TRUE );
@@ -1989,6 +2025,10 @@ class Wpgsi_Admin {
             }
             if ( $ret[0] ) {
                 $this->wpgsi_mark_synced( $integration->ID, $item->object_id );
+                # The automatic update must not see this row as a change made in the sheet
+                if ( $this->sync ) {
+                    $this->sync->wpgsi_row_sent( $excerpt, $item->object_id );
+                }
             }
         }
         return count( $items );
@@ -2053,6 +2093,7 @@ class Wpgsi_Admin {
      * @param      array    $row             Column letter => value.
      * @param      array    $data            Event data (for routing by field).
      * @param      array    $options         Integration options.
+     * @param      bool     $again           TRUE for the second try after the tab was renamed.
      * @return     array    array(bool, message, http code, worksheet name)
      */
     public function wpgsi_deliver_row(
@@ -2061,7 +2102,8 @@ class Wpgsi_Admin {
         $columnTitles,
         $row,
         $data,
-        $options
+        $options,
+        $again = FALSE
     ) {
         $spreadsheetID = ( isset( $excerpt["SpreadsheetID"] ) ? $excerpt["SpreadsheetID"] : '' );
         $worksheetID = ( isset( $excerpt["WorksheetID"] ) ? $excerpt["WorksheetID"] : '' );
@@ -2121,6 +2163,22 @@ class Wpgsi_Admin {
                 preg_replace( "/^'/", '', $row[$options['upsertKey']] )
             );
             if ( !$found[0] ) {
+                if ( !$again and $this->wpgsi_tab_renamed(
+                    $spreadsheetID,
+                    $worksheetID,
+                    $baseName,
+                    $found
+                ) ) {
+                    return $this->wpgsi_deliver_row(
+                        $integrationID,
+                        $excerpt,
+                        $columnTitles,
+                        $row,
+                        $data,
+                        $options,
+                        TRUE
+                    );
+                }
                 # Lookup failed: don't append, it could create a duplicate of an existing row
                 return array(
                     FALSE,
@@ -2142,8 +2200,44 @@ class Wpgsi_Admin {
         }
         # Append a new row
         $appended = $this->googleSheet->wpgsi_append_values( $spreadsheetID, $target, $row );
+        if ( !$appended[0] and !$again and $this->wpgsi_tab_renamed(
+            $spreadsheetID,
+            $worksheetID,
+            $baseName,
+            $appended
+        ) ) {
+            return $this->wpgsi_deliver_row(
+                $integrationID,
+                $excerpt,
+                $columnTitles,
+                $row,
+                $data,
+                $options,
+                TRUE
+            );
+        }
         $appended[3] = $target;
         return $appended;
+    }
+
+    /**
+     * Was the tab renamed after the list of tabs was cached? Google answers 400 to the old name, and nothing was written then,
+     * so the row can safely be sent once more. Reads the list again.
+     * @since      3.10.0
+     * @param      array    $ret      Failed answer: array(FALSE, message, http code).
+     * @return     bool
+     */
+    private function wpgsi_tab_renamed(
+        $spreadsheetID,
+        $worksheetID,
+        $oldName,
+        $ret
+    ) {
+        if ( !isset( $ret[2] ) or (int) $ret[2] !== 400 ) {
+            return FALSE;
+        }
+        $worksheets = $this->googleSheet->wpgsi_worksheets( $spreadsheetID, TRUE );
+        return $worksheets[0] and isset( $worksheets[1][$worksheetID] ) and $worksheets[1][$worksheetID] !== $oldName;
     }
 
     /**
@@ -2815,7 +2909,7 @@ class Wpgsi_Admin {
         $ninjaForms = $wpdb->get_results( "SELECT * FROM {$wpdb->prefix}nf3_forms", ARRAY_A );
         foreach ( $ninjaForms as $form ) {
             $FormArray["ninja_" . $form["id"]] = "Ninja - " . $form["title"];
-            $ninjaFields = $wpdb->get_results( "SELECT * FROM {$wpdb->prefix}nf3_fields where parent_id = '" . $form["id"] . "'", ARRAY_A );
+            $ninjaFields = $wpdb->get_results( "SELECT * FROM {$wpdb->prefix}nf3_fields where parent_id = " . absint( $form["id"] ), ARRAY_A );
             foreach ( $ninjaFields as $field ) {
                 $field_list = array("textbox", "textarea", "number");
                 if ( in_array( $field["type"], $field_list ) ) {
@@ -2847,7 +2941,7 @@ class Wpgsi_Admin {
             $FormArray["frm_" . $form->id] = "Formidable - " . $form->name;
             # Inserting ARRAY title
             # Getting Meta Fields || maybe i don't Know ;-D
-            $fields = $wpdb->get_results( "SELECT * FROM {$wpdb->prefix}frm_fields WHERE form_id = " . $form->id . " ORDER BY field_order" );
+            $fields = $wpdb->get_results( "SELECT * FROM {$wpdb->prefix}frm_fields WHERE form_id = " . absint( $form->id ) . " ORDER BY field_order" );
             # Getting  Data from Database
             foreach ( $fields as $field ) {
                 # Default fields
@@ -2918,7 +3012,9 @@ class Wpgsi_Admin {
         foreach ( $weFields as $Field ) {
             foreach ( $FormArray as $weformID => $weformTitle ) {
                 if ( isset( $Field->post_parent ) and $weformID == "we_" . $Field->post_parent ) {
-                    $content_arr = unserialize( $Field->post_content );
+                    $content_arr = unserialize( $Field->post_content, array(
+                        'allowed_classes' => FALSE,
+                    ) );
                     if ( isset( $content_arr['name'], $content_arr['label'], $content_arr['template'] ) ) {
                         $fieldsArray[$weformID][$content_arr['name']] = $content_arr['label'];
                         $fieldTypeArray[$weformID][$content_arr['name']] = $content_arr['template'];

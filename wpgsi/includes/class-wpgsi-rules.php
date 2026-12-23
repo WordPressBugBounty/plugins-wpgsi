@@ -10,6 +10,7 @@
  * @subpackage Wpgsi/includes
  */
 class Wpgsi_Rules {
+	const SYNC_NEW = 20;	# New items the automatic update makes in one check
 
 	/**
 	 * Allowed condition operators.
@@ -385,6 +386,17 @@ class Wpgsi_Rules {
 	}
 
 	/**
+	 * WordPress often keeps "&" in titles and category names as "&amp;". A sheet needs the normal character.
+	 * Only where it means the same in HTML ("&amp;lt;" stays), so a text that comes back from the sheet is not changed.
+	 * @since    3.10.0
+	 * @param    string    $text
+	 * @return   string
+	 */
+	public static function plain_ampersands($text){
+		return preg_replace('/&(?:amp|#0*38);(?!#?[a-z0-9]+;)/i', '&', (string) $text);
+	}
+
+	/**
 	 * Sample event data for "Send test row": every {{field}} used in the relations gets a "Test field" value.
 	 * For {{field|format}} the field is the part before the "|".
 	 * @since    3.9.0
@@ -649,6 +661,539 @@ class Wpgsi_Rules {
 			return 'apply';
 		}
 		return $sheetChangedAt >= $wpChangedAt ? 'apply' : 'skip';
+	}
+
+	# --------------------------------------------------------------------------------
+	# Automatic update: the sheet updates the site on a schedule (Wpgsi_Sync)
+	# --------------------------------------------------------------------------------
+
+	/**
+	 * "Every ..." choices of the automatic update: key => minutes. The ones under two hours are Professional.
+	 * @since    3.10.0
+	 * @return   array
+	 */
+	public static function sync_intervals(){
+		return array(
+			'5m' => 5, '15m' => 15, '30m' => 30, '1h' => 60,
+			'2h' => 120, '6h' => 360, '12h' => 720,
+		);
+	}
+
+	/**
+	 * Cleans the settings of the automatic update.
+	 * @since    3.10.0
+	 * @param    mixed    $raw
+	 * @param    bool     $professional    FALSE = the short intervals become "every 2 hours".
+	 * @return   array    every ('' = off | 5m ... 12h | daily | weekly), time HH:MM, day 0 (Sunday) - 6, create, notify,
+	 *                   conditions, mode (only = rows that match are used | skip = rows that match are left out),
+	 *                   unfit (rows that are left out: wait = try again at every check | skip = forget the change)
+	 */
+	public static function sanitize_sync($raw, $professional = FALSE){
+		$raw       = is_array($raw) ? $raw : array();
+		$intervals = self::sync_intervals();
+		$every     = (isset($raw['every']) AND is_string($raw['every'])) ? $raw['every'] : '';
+		if(isset($intervals[$every])){
+			if(! $professional AND $intervals[$every] < 120){
+				$every = '2h';
+			}
+		} elseif($every !== 'daily' AND $every !== 'weekly'){
+			$every = '';
+		}
+		$time = (isset($raw['time']) AND is_string($raw['time']) AND preg_match('/^([01][0-9]|2[0-3]):[0-5][0-9]$/D', $raw['time'])) ? $raw['time'] : '03:00';
+		$day  = (isset($raw['day']) AND is_numeric($raw['day'])) ? (int) $raw['day'] : 1;
+		return array(
+			'every'  => $every,
+			'time'   => $time,
+			'day'    => ($day >= 0 AND $day <= 6) ? $day : 1,
+			'create' => ! empty($raw['create']),
+			'notify' => ! empty($raw['notify']),
+			'conditions' => self::sanitize_sync_conditions(isset($raw['conditions']) ? $raw['conditions'] : ''),
+			'mode'   => (isset($raw['mode']) AND $raw['mode'] === 'skip') ? 'skip' : 'only',
+			'unfit'  => (isset($raw['unfit']) AND $raw['unfit'] === 'skip') ? 'skip' : 'wait',
+		);
+	}
+
+	/**
+	 * When the automatic update runs next. "Daily" and "weekly" use the clock of the site, also when summer time starts or ends.
+	 * @since    3.10.0
+	 * @param    array           $sync        See sanitize_sync().
+	 * @param    int             $now         Unix time.
+	 * @param    DateTimeZone    $timezone    Timezone of the site.
+	 * @return   int             Unix time, 0 when switched off.
+	 */
+	public static function next_sync($sync, $now, $timezone){
+		$intervals = self::sync_intervals();
+		if(isset($intervals[$sync['every']])){
+			return $now + $intervals[$sync['every']] * 60;
+		}
+		if($sync['every'] !== 'daily' AND $sync['every'] !== 'weekly'){
+			return 0;
+		}
+		list($hour, $minute) = array_map('intval', explode(':', $sync['time']));
+		$next = new DateTime('@' . (int) $now);
+		$next->setTimezone($timezone);
+		$next->setTime($hour, $minute, 0);
+		# At most a week further, and one day more when the time of today is over
+		for($i = 0; $i < 8; $i++){
+			if($next->getTimestamp() > $now AND ($sync['every'] === 'daily' OR (int) $next->format('w') === (int) $sync['day'])){
+				break;
+			}
+			$next->modify('+1 day');
+			$next->setTime($hour, $minute, 0);
+		}
+		return $next->getTimestamp();
+	}
+
+	/**
+	 * Decides what the automatic update does with every row of the sheet.
+	 * Only rows that changed in the sheet since the last run are used, so old rows never undo changes made in WordPress.
+	 * A row of an item that was not in the sheet before is only remembered: it is usually a row this plugin just added.
+	 * @since    3.10.0
+	 * @param    array         $rows        Rows of the sheet, row 1 (titles) included; every row is a list of texts.
+	 * @param    array         $columns     Column index => field, only the columns that hold one field.
+	 * @param    int           $idColumn    Column index of the ID.
+	 * @param    array|null    $known       ID => list of row marks from the last run, NULL on the first run.
+	 * @param    array         $sent        IDs whose row was written by this plugin since the last run (ID => TRUE).
+	 * @param    bool          $create      Rows without an ID become new items.
+	 * @param    int           $limit       Most rows to update, and most items to create, in one run.
+	 * @param    callable|null $fits        function($index, $id): does the row fit the conditions? ID 0 = a new row.
+	 * @param    bool          $wait        TRUE = a changed row that does not fit is tried again next time, FALSE = its change is forgotten.
+	 * @return   array         update, create and held (row index => mark), known (for the next run), counts
+	 */
+	public static function sync_plan($rows, $columns, $idColumn, $known, $sent = array(), $create = FALSE, $limit = 100, $fits = NULL, $wait = TRUE){
+		$plan = array('update' => array(), 'create' => array(), 'held' => array(), 'known' => array(), 'counts' => array('rows' => 0, 'new' => 0, 'no_id' => 0, 'bad_id' => 0, 'waiting' => 0));
+		foreach($rows as $index => $row){
+			if($index === 0){
+				continue;
+			}
+			$cells = self::sync_cells($row, $columns);
+			if(implode('', $cells) === ''){
+				continue;
+			}
+			$plan['counts']['rows']++;
+			$mark = self::sync_mark($cells);
+			$id   = isset($cells[$idColumn]) ? $cells[$idColumn] : '';
+			if($id === ''){
+				if(! $create OR ! is_array($known)){
+					$plan['counts']['no_id']++;
+				} elseif($fits AND ! call_user_func($fits, $index, 0)){
+					$plan['held'][$index] = $mark;
+				# A new item needs two requests, and Google allows 60 a minute
+				} elseif(count($plan['create']) < min($limit, self::SYNC_NEW)){
+					$plan['create'][$index] = $mark;
+				} else {
+					$plan['counts']['waiting']++;
+				}
+				continue;
+			}
+			if(! ctype_digit($id) OR (int) $id < 1){
+				$plan['counts']['bad_id']++;
+				continue;
+			}
+			$id = (int) $id;
+			if(! isset($plan['known'][$id])){
+				$plan['known'][$id] = array();
+			}
+			if(! is_array($known) OR ! isset($known[$id])){
+				$plan['counts']['new'] += isset($sent[$id]) ? 0 : 1;
+			} elseif(! in_array($mark, $known[$id], TRUE) AND ! isset($sent[$id])){
+				if($fits AND ! call_user_func($fits, $index, $id)){
+					$plan['held'][$index] = $mark;
+					if($wait){
+						# What was known stays known: the next run sees the change again, but not a row that was changed back
+						$plan['known'][$id] = array_values(array_unique(array_merge($plan['known'][$id], $known[$id])));
+						continue;
+					}
+				} elseif(count($plan['update']) >= $limit){
+					# Not remembered, so the next run sees the change again
+					$plan['counts']['waiting']++;
+					continue;
+				} else {
+					$plan['update'][$index] = $mark;
+				}
+			}
+			$plan['known'][$id][] = $mark;
+		}
+		return $plan;
+	}
+
+	/**
+	 * Status of a post as people write it in a sheet: "publish", "Publish", "Published", or the name WordPress shows.
+	 * @since    3.10.0
+	 * @param    string   $text
+	 * @param    array    $statuses    status => name in the language of the site
+	 * @return   string   The status, '' when there is no such status.
+	 */
+	public static function post_status($text, $statuses){
+		$text  = strtolower(trim((string) $text));
+		$words = array('published' => 'publish', 'scheduled' => 'future', 'pending review' => 'pending');
+		if(isset($statuses[$text])){
+			return $text;
+		}
+		if(isset($words[$text], $statuses[$words[$text]])){
+			return $words[$text];
+		}
+		foreach($statuses as $status => $name){
+			if($text !== '' AND function_exists('mb_strtolower') AND mb_strtolower($name, 'UTF-8') === mb_strtolower(trim($text), 'UTF-8')){
+				return (string) $status;
+			}
+		}
+		return '';
+	}
+
+	/**
+	 * A cell that shows an error, or a formula that is still loading. Google adds a reason: "#DIV/0! (Function DIVIDE ...)".
+	 * @since    3.10.0
+	 */
+	public static function is_sheet_error($text){
+		return (bool) preg_match('/^\s*(#(REF!|NAME\?|VALUE!|DIV\/0!|NUM!|NULL!|ERROR!|N\/A)(\s*\(.*)?|Loading\.\.\.)\s*$/sD', (string) $text);
+	}
+
+	/**
+	 * The cells of a row that hold a field: column index => text.
+	 * @since    3.10.0
+	 */
+	public static function sync_cells($row, $columns){
+		$cells = array();
+		foreach($columns as $column => $field){
+			$cells[$column] = isset($row[$column]) ? trim((string) $row[$column]) : '';
+		}
+		return $cells;
+	}
+
+	/**
+	 * Short mark of the cells of a row, 6 characters for each cell, to see what changed.
+	 * @since    3.10.0
+	 */
+	public static function sync_mark($cells){
+		return implode('', array_map(function($cell){ return substr(md5($cell), 0, 6); }, $cells));
+	}
+
+	/**
+	 * Only the cells that changed since the last run, the others become "--" (leave it as it is).
+	 * So an old stock number in the row does not come along with a new price.
+	 * @since    3.10.0
+	 * @param    array    $row         Cells of the row.
+	 * @param    array    $columns     column index => field
+	 * @param    int      $idColumn
+	 * @param    array    $marks       What is known of this ID. When the ID was there more than once, all cells are used.
+	 * @return   array
+	 */
+	public static function sync_changed_cells($row, $columns, $idColumn, $marks){
+		$cells = self::sync_cells($row, $columns);
+		$mark  = self::sync_mark($cells);
+		if(count($marks) !== 1 OR strlen((string) reset($marks)) !== strlen($mark)){
+			return $row;
+		}
+		$old = str_split((string) reset($marks), 6);
+		$new = str_split($mark, 6);
+		foreach(array_keys($cells) as $number => $column){
+			if($column !== $idColumn AND $old[$number] === $new[$number]){
+				$row[$column] = '--';
+			}
+		}
+		return $row;
+	}
+
+	/**
+	 * The first column whose title in the sheet is no longer the title that was saved with the integration, '' when all fit.
+	 * A column that was added or moved in Google would put values in the wrong field.
+	 * @since    3.10.0
+	 * @param    array    $saved      Column index => saved title.
+	 * @param    array    $titles     Row 1 of the sheet.
+	 * @param    array    $columns    Column index => field, the columns to check.
+	 * @return   string
+	 */
+	public static function sync_moved_column($saved, $titles, $columns){
+		foreach($columns as $column => $field){
+			$old = isset($saved[$column]) ? trim(html_entity_decode((string) $saved[$column], ENT_QUOTES, 'UTF-8')) : '';
+			$new = isset($titles[$column]) ? trim((string) $titles[$column]) : '';
+			if($old !== '' AND $old !== $new){
+				return $old;
+			}
+		}
+		return '';
+	}
+
+	/**
+	 * Rules of the conditions of the automatic update. More than $operators, because sheet and site hold dates and lists.
+	 * @since    3.10.0
+	 */
+	public static $syncOperators = array('equals', 'not_equals', 'contains', 'not_contains', 'one_of', 'greater', 'less', 'before', 'after', 'same_day', 'empty', 'not_empty');
+
+	/**
+	 * What a condition can look at: type => allowed keys, NULL = any text.
+	 * column: a column of the row, by letter. row: any cell of the row. cell: one cell of the tab, like H1. item: the item on the site as it is now.
+	 * tax: names of its categories, tags etc. meta: a custom field. site: the clock of the site. text: a typed text (right side only).
+	 * @since    3.10.0
+	 */
+	public static function sync_sources(){
+		return array(
+			'column' => NULL,
+			'row'    => array('any'),
+			'cell'   => NULL,
+			'item'   => array('post_title', 'post_status', 'post_excerpt', 'post_author', 'post_date', 'post_modified', 'thumbnail',
+				'price', 'regular_price', 'sale_price', 'sku', 'stock_quantity', 'stock_status'),
+			'tax'    => NULL,
+			'meta'   => NULL,
+			'site'   => array('date', 'time', 'weekday'),
+			'text'   => NULL,
+		);
+	}
+
+	/**
+	 * Cleans the conditions of the automatic update.
+	 * A list of groups; every group is a list of conditions. A row fits when all conditions of one group are true.
+	 * @since    3.10.0
+	 * @param    mixed    $raw    The list, or the same as JSON.
+	 * @return   array|false      FALSE when a condition is not complete. It is never left out silently: then more rows would update the site.
+	 */
+	public static function sanitize_sync_conditions($raw){
+		if($raw === NULL OR $raw === ''){
+			return array();
+		}
+		$raw = is_string($raw) ? json_decode($raw, TRUE) : $raw;
+		if(! is_array($raw) OR count($raw) > 20){
+			return FALSE;
+		}
+		$groups = array();
+		foreach($raw as $list){
+			if(! is_array($list) OR count($list) > 20){
+				return FALSE;
+			}
+			$group = array();
+			foreach($list as $condition){
+				if(! is_array($condition) OR ! isset($condition['left'], $condition['operator']) OR ! in_array($condition['operator'], self::$syncOperators, TRUE)){
+					return FALSE;
+				}
+				$clean = array('left' => self::clean_sync_side($condition['left']), 'operator' => $condition['operator']);
+				if(! $clean['left'] OR $clean['left']['type'] === 'text'){
+					return FALSE;
+				}
+				if($condition['operator'] !== 'empty' AND $condition['operator'] !== 'not_empty'){
+					$clean['right'] = isset($condition['right']) ? self::clean_sync_side($condition['right']) : FALSE;
+					if(! $clean['right']){
+						return FALSE;
+					}
+				}
+				$group[] = $clean;
+			}
+			if($group){
+				$groups[] = $group;
+			}
+		}
+		return $groups;
+	}
+
+	# One side of a condition: type, key, and the title of a column. FALSE when it is not complete
+	private static function clean_sync_side($side){
+		$sources = self::sync_sources();
+		if(! is_array($side) OR ! isset($side['type'], $side['key']) OR ! is_string($side['type']) OR ! array_key_exists($side['type'], $sources)){
+			return FALSE;
+		}
+		$clean = array('type' => $side['type'], 'key' => substr(self::clean_cell($side['key']), 0, 1000));
+		if($clean['key'] === '' OR ($sources[$side['type']] !== NULL AND ! in_array($clean['key'], $sources[$side['type']], TRUE))){
+			return FALSE;
+		}
+		if($side['type'] === 'column'){
+			$clean['key'] = strtoupper($clean['key']);
+			if(self::column_index($clean['key']) < 0){
+				return FALSE;
+			}
+			$clean['title'] = isset($side['title']) ? self::clean_cell($side['title']) : '';
+		}
+		if($side['type'] === 'cell'){
+			$clean['key'] = strtoupper(str_replace('$', '', $clean['key']));
+			if(! preg_match('/^[A-Z]{1,3}[1-9][0-9]{0,6}$/D', $clean['key'])){
+				return FALSE;
+			}
+		}
+		return $clean;
+	}
+
+	/**
+	 * Finds the columns the conditions use in the sheet as it is now. A column that was moved is found by its title.
+	 * @since    3.10.0
+	 * @param    array    $groups    See sanitize_sync_conditions().
+	 * @param    array    $titles    Row 1 of the sheet.
+	 * @return   array    array(the groups with the letters of now, title of the first column that is gone or '')
+	 */
+	public static function sync_condition_columns($groups, $titles){
+		$titles = array_map(array(__CLASS__, 'clean_cell'), $titles);
+		foreach($groups as $g => $group){
+			foreach($group as $c => $condition){
+				foreach(array('left', 'right') as $name){
+					if(! isset($condition[$name]) OR $condition[$name]['type'] !== 'column' OR $condition[$name]['title'] === ''){
+						continue;
+					}
+					$title = $condition[$name]['title'];
+					$index = self::column_index($condition[$name]['key']);
+					if(isset($titles[$index]) AND $titles[$index] === $title){
+						continue;
+					}
+					$found = array_keys($titles, $title, TRUE);
+					if(count($found) !== 1){
+						return array($groups, $title);
+					}
+					$groups[$g][$c][$name]['key'] = self::column_letter($found[0]);
+				}
+			}
+		}
+		return array($groups, '');
+	}
+
+	/**
+	 * May a row update the site? No conditions: every row may.
+	 * @since    3.10.0
+	 * @param    array                $groups      See sanitize_sync_conditions().
+	 * @param    callable             $values      function($side): list of texts of one side of a condition.
+	 * @param    DateTimeImmutable    $now         The clock of the site.
+	 * @param    bool                 $dayFirst    05/06/2026 is 5 June (TRUE) or May 6 (FALSE).
+	 * @param    string               $mode        only = a row is used when it matches | skip = a row is used when it does not match.
+	 * @return   bool                 TRUE when the row may update the site.
+	 */
+	public static function check_sync_conditions($groups, $values, $now, $dayFirst = FALSE, $mode = 'only'){
+		foreach($groups as $group){
+			$fits = TRUE;
+			foreach($group as $condition){
+				$right = isset($condition['right']) ? call_user_func($values, $condition['right']) : array();
+				if(! self::sync_compare(call_user_func($values, $condition['left']), $condition['operator'], $right, $now, $dayFirst)){
+					$fits = FALSE;
+					break;
+				}
+			}
+			if($fits){
+				return $mode !== 'skip';
+			}
+		}
+		return ! $groups OR $mode === 'skip';
+	}
+
+	/**
+	 * Compares two lists of texts, like the categories of a post with the cell of a row.
+	 * "is" is true when one text of the left is one of the right; "is not" is the opposite. Upper and lower case are the same.
+	 * @since    3.10.0
+	 */
+	public static function sync_compare($left, $operator, $right, $now, $dayFirst = FALSE){
+		$clean = function($list){
+			return array_values(array_filter(array_map(function($text){
+				$text = trim((string) $text);
+				return function_exists('mb_strtolower') ? mb_strtolower($text, 'UTF-8') : strtolower($text);
+			}, $list), 'strlen'));
+		};
+		$left  = $clean($left);
+		$right = $clean($right);
+		switch($operator){
+			case 'empty':        return ! $left;
+			case 'not_empty':    return (bool) $left;
+			case 'not_equals':   return ! self::sync_compare($left, 'equals', $right, $now, $dayFirst);
+			case 'not_contains': return ! self::sync_compare($left, 'contains', $right, $now, $dayFirst);
+			case 'one_of':       return self::sync_compare($left, 'equals', explode(',', implode(',', $right)), $now, $dayFirst);
+		}
+		# Two empty cells are the same
+		if($operator === 'equals' AND ! $left AND ! $right){
+			return TRUE;
+		}
+		foreach($left as $a){
+			foreach($right as $b){
+				if(self::sync_compare_one($a, $operator, $b, $now, $dayFirst)){
+					return TRUE;
+				}
+			}
+		}
+		return FALSE;
+	}
+
+	private static function sync_compare_one($a, $operator, $b, $now, $dayFirst){
+		switch($operator){
+			case 'equals':
+				# 10 and 10.00 are the same number, but 007 is not 7
+				$number = '/^-?(0|[1-9][0-9]*)(\.[0-9]+)?$/D';
+				return $a === $b OR (preg_match($number, $a) AND preg_match($number, $b) AND (float) $a === (float) $b);
+			case 'contains':
+				return strpos($a, $b) !== FALSE;
+			case 'greater':
+			case 'less':
+				return self::compare($a, $operator, $b);
+			case 'before':
+			case 'after':
+			case 'same_day':
+				$a = self::sync_date($a, $now, $dayFirst);
+				$b = self::sync_date($b, $now, $dayFirst);
+				if(! $a OR ! $b){
+					return FALSE;
+				}
+				# Without a time on both sides, whole days are compared
+				$format = ($operator === 'same_day' OR ! $a[1] OR ! $b[1]) ? 'Ymd' : 'YmdHis';
+				$order  = strcmp($a[0]->format($format), $b[0]->format($format));
+				return ($operator === 'before') ? $order < 0 : (($operator === 'after') ? $order > 0 : $order === 0);
+		}
+		return FALSE;
+	}
+
+	/**
+	 * Reads a date or a time as people write it in a sheet: 2026-12-31, 31.12.2026 14:30, 12/31/2026, 09:00, 31 Dec 2026, today, 7 days ago, +2 weeks.
+	 * @since    3.10.0
+	 * @param    string               $text
+	 * @param    DateTimeImmutable    $now
+	 * @param    bool                 $dayFirst    For 05/06/2026.
+	 * @return   array|false          array(DateTimeImmutable, has a time), FALSE when it is not a date
+	 */
+	public static function sync_date($text, $now, $dayFirst = FALSE){
+		$text = strtolower(trim((string) $text));
+		if($text === 'now'){
+			return array($now, TRUE);
+		}
+		if(preg_match('/^(today|tomorrow|yesterday)$/D', $text)){
+			return array($now->modify($text), FALSE);
+		}
+		if(preg_match('/^[+-]?\s*[0-9]{1,4} (minute|hour|day|week|month|year)s?( ago)?$/D', $text, $found)){
+			return array($now->modify($text), $found[1] === 'minute' OR $found[1] === 'hour');
+		}
+		# The time at the end
+		$hour = 0; $minute = 0; $second = 0; $timed = FALSE;
+		if(preg_match('/(?:^|[ t])([0-9]{1,2}):([0-9]{2})(?::([0-9]{2})(?:\.[0-9]+)?)? ?(am|pm)?$/D', $text, $found)){
+			$timed  = TRUE;
+			$hour   = (int) $found[1];
+			$minute = (int) $found[2];
+			$second = isset($found[3]) ? (int) $found[3] : 0;
+			if(! empty($found[4])){
+				$hour = $hour % 12 + ($found[4] === 'pm' ? 12 : 0);
+			}
+			if($hour > 23 OR $minute > 59 OR $second > 59){
+				return FALSE;
+			}
+			$text = trim(substr($text, 0, -strlen($found[0])));
+			if($text === ''){
+				return array($now->setTime($hour, $minute, $second), TRUE);
+			}
+		}
+		if(preg_match('/^([0-9]{4})[-\/.]([0-9]{1,2})[-\/.]([0-9]{1,2})$/D', $text, $found)){
+			list(, $year, $month, $day) = array_map('intval', $found);
+		} elseif(preg_match('/^([0-9]{1,2})([-\/.])([0-9]{1,2})\2([0-9]{4})$/D', $text, $found)){
+			$year  = (int) $found[4];
+			$day   = (int) $found[1];
+			$month = (int) $found[3];
+			if($month > 12 OR ($found[2] === '/' AND ! $dayFirst AND $day <= 12)){
+				list($day, $month) = array($month, $day);
+			}
+		} elseif(preg_match('/[a-z]{3}/', $text) AND preg_match('/[0-9]{4}/', $text) AND ($parsed = date_parse($text)) AND ! $parsed['error_count'] AND ! $parsed['warning_count'] AND $parsed['year'] AND $parsed['month'] AND $parsed['day']){
+			$year  = $parsed['year'];
+			$month = $parsed['month'];
+			$day   = $parsed['day'];
+		} else {
+			return FALSE;
+		}
+		return checkdate($month, $day, $year) ? array($now->setDate($year, $month, $day)->setTime($hour, $minute, $second), $timed) : FALSE;
+	}
+
+	# 0 => A, 26 => AA. The opposite of column_index()
+	public static function column_letter($index){
+		$letter = '';
+		for($number = $index + 1; $number > 0; $number = (int) (($number - 1) / 26)){
+			$letter = chr(65 + ($number - 1) % 26) . $letter;
+		}
+		return $letter;
 	}
 
 	# --------------------------------------------------------------------------------

@@ -1057,10 +1057,12 @@ class Wpgsi_Events {
                 # Code
                 $dataArray = array();
                 global $wpdb;
-                $entrees = $wpdb->get_results( "SELECT * FROM {$wpdb->prefix}frm_item_metas WHERE item_id = " . $entry_id . " ORDER BY field_id" );
+                $entrees = $wpdb->get_results( "SELECT * FROM {$wpdb->prefix}frm_item_metas WHERE item_id = " . absint( $entry_id ) . " ORDER BY field_id" );
                 foreach ( $entrees as $entre ) {
                     # Convert serialize string to array; So that options are comma separated;
-                    $rt = @unserialize( $entre->meta_value );
+                    $rt = @unserialize( $entre->meta_value, array(
+                        'allowed_classes' => FALSE,
+                    ) );
                     if ( $rt ) {
                         $dataArray[$entre->field_id] = $rt;
                     } else {
@@ -1112,7 +1114,7 @@ class Wpgsi_Events {
                 # code
                 $dataArray = array();
                 global $wpdb;
-                $entrees = $wpdb->get_results( "SELECT * FROM {$wpdb->prefix}weforms_entrymeta WHERE weforms_entry_id = " . $entry_id . " ORDER BY meta_id DESC" );
+                $entrees = $wpdb->get_results( "SELECT * FROM {$wpdb->prefix}weforms_entrymeta WHERE weforms_entry_id = " . absint( $entry_id ) . " ORDER BY meta_id DESC" );
                 foreach ( $entrees as $entre ) {
                     $dataArray[$entre->meta_key] = $entre->meta_value;
                 }
@@ -1330,7 +1332,7 @@ class Wpgsi_Events {
                 }
             }
             # inserting value
-            $data_array[$firstKey] = $data;
+            $data_array[$firstKey] = Wpgsi_Rules::plain_ampersands( $data );
         }
         # If everything okay than Proceed on
         $this->common->wpgsi_log(

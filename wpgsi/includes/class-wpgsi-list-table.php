@@ -107,10 +107,15 @@ class Wpgsi_List_Table extends WP_List_Table {
     public function column_event( $item ) {
         $settings = $this->settings( $item );
         $id = ( isset( $settings['DataSourceID'] ) ? $settings['DataSourceID'] : '' );
-        if ( isset( $this->events[$id] ) ) {
-            return esc_html( $this->events[$id] );
-        }
         $name = ( empty( $settings['DataSource'] ) ? __( 'Not set', 'wpgsi' ) : $settings['DataSource'] );
+        $name = ( isset( $this->events[$id] ) ? $this->events[$id] : $name );
+        # Same rule as needsLicence() in wpgsi-form-core.js. The plugin of the event can be active, only the licence is missing
+        if ( $id !== '' && !preg_match( '/^(wordpress_|wc-|cf7_)/', $id ) && !wpgsi_fs()->can_use_premium_code() ) {
+            return esc_html( $name ) . "<br><span class='wpgsi-list-problem'>" . esc_html__( 'Not sent: this event needs the Professional version.', 'wpgsi' ) . "</span>";
+        }
+        if ( isset( $this->events[$id] ) ) {
+            return esc_html( $name );
+        }
         return esc_html( $name ) . "<br><span class='wpgsi-list-problem'>" . esc_html__( 'This event is not available now. Is its plugin still active?', 'wpgsi' ) . "</span>";
     }
 
@@ -224,7 +229,7 @@ class Wpgsi_List_Table extends WP_List_Table {
             $item->ID,
             (bool) get_post_meta( $item->ID, 'remoteUpdateStatus', TRUE ),
             sprintf( __( 'Update the site from the sheet of %s', 'wpgsi' ), $item->post_title )
-        ) . "<br><a href='" . esc_url( $setUp ) . "'>" . esc_html__( 'Set up', 'wpgsi' ) . "</a>";
+        ) . "<br><a href='" . esc_url( $setUp ) . "'>" . esc_html__( 'Set up', 'wpgsi' ) . "</a>" . (( Wpgsi_Sync::is_on( $item->ID ) ? "<br><span class='description'>" . esc_html( sprintf( __( 'Automatic: %s', 'wpgsi' ), Wpgsi_Sync::when_text( $item->ID ) ) ) . "</span>" : '' ));
     }
 
     # Title with the actions

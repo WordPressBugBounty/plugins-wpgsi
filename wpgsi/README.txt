@@ -1,280 +1,196 @@
-=== WPGSI: Spreadsheet Integration ===
+=== WPGSI: Spreadsheet Integration for Google Sheets, Contact Form 7 and WooCommerce ===
 Contributors: javmah, freemius
-Tags:spreadsheet,google-sheets,contact-form-7,WooCommerce,automation,Google,
+Tags: google sheets, woocommerce, contact form 7, google sheets integration, spreadsheet
 Requires at least: 5.5.0
 Tested up to: 7.2
-Stable tag: 3.9.1
+Requires PHP: 7.0
+Stable tag: 3.10.0
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
-Google sheet two-way sync 🔄 WordPress | WooCommerce | Contact form 7 | DB table | Google sheet as a Table.
+Send WooCommerce orders and form entries to Google Sheets, update WordPress from a sheet, and show Google Sheets as tables. Two-way sync.
 
 == Description ==
 
-= This Plugin Integrates,  Automates,  Sync & displays Google Sheets with WordPress and its most popular plugins. =
+**Connect WordPress to Google Sheets, in both directions.** New WooCommerce orders, Contact Form 7 entries, users, posts and comments are added to your Google Sheet as rows. Changes you make in the sheet can update your posts and pages. And any sheet can be shown on your site as a searchable table.
 
-WordPress events like new user registration, delete user, new post, update post, new page, user login, user logout, new database table row along with [Advanced Custom Fields](https://wordpress.org/plugins/advanced-custom-fields/) fields. This plugin also integrates [WooCommerce](https://wordpress.org/plugins/woocommerce/), [Contact form 7](https://wordpress.org/plugins/contact-form-7/), [ninja form](https://wordpress.org/plugins/ninja-forms/), [Formidable](https://wordpress.org/plugins/formidable/), [Fluent forms](https://wordpress.org/plugins/fluentform/), [WPform](https://wordpress.org/plugins/wpforms-lite/), [gravity form](https://www.gravityforms.com/), [forminator form](https://wordpress.org/plugins/forminator/) submission events with [Google Sheets](https://www.google.com/sheets/about/). 
+You set it up in an editor that looks like your own spreadsheet: choose what happens on your site, choose the sheet, click the fields into the cells. Example rows show the result before you save.
 
-*This plugin also **UPDATES / CREATES** WordPress posts, pages, users, WooCommerce products, WooCommerce orders, and **Database table rows** from Google Sheets.* *
+Your site talks to Google directly. There is no service in between, no monthly fee per row and no limit on integrations or rows from this plugin.
 
-`
-Spreadsheet Integration is the First & Only Google service 
-account Authenticated plugin in the WordPress plugin 
-repository. Now you don't have to give permission to 3rd 
-party, More secure & reliable. Just share your Spreadsheet 
-with your own service account. No need expensive  Zapier or 
-ITTF for WordPress Google Spreadsheet Integration.
+[youtube https://youtu.be/Ybtm2in35r8]
 
-`
+= What people use it for =
 
-## 🔝 KEY FEATURES ##
+* **WooCommerce orders to Google Sheets:** every new order, and every change of its status, for packing, accounting or your supplier.
+* **Contact Form 7 to Google Sheets:** every entry in a sheet your whole team can open.
+* **WordPress users to Google Sheets:** a list of registrations, profile updates, logins and logouts.
+* **Google Sheets to WordPress:** edit titles, texts and statuses of many posts and pages in the sheet, and let the site follow.
+* **Google Sheet as a table:** price lists, timetables, results or stock lists that you keep in a sheet and show on a page.
 
-1. **Unlimited integrations:** Create as many integrations as you want and collect all the data you need with as many fields you want.
+= Free features =
 
-2. **One click Update WordPress site:** Just click your Google Spreadsheets to update WordPress Post and Page ! Awesome !!
+* Unlimited integrations, spreadsheets and rows
+* WooCommerce new orders, order status changes and products (the main fields)
+* Contact Form 7 entries, with all the fields of your form
+* WordPress users (new, updated, deleted, login, logout), posts, pages and comments
+* Update posts and pages from the sheet: with one click in Google Sheets, or automatically from every 2 hours to once a week
+* Only cells you changed update the site, so an old row does not undo a change you made in WordPress
+* Google Sheet tables with search, sorting and pages: a block, an Elementor widget or a shortcode
+* "Match columns for me" fills in the fields that fit your column titles
+* "Send test row" shows Google's answer before a real order or form comes in
+* Rows are sent after the page has loaded, so your visitors do not wait for Google
+* If Google does not answer, the row is tried again after 1, 5 and 15 minutes, 1 hour and 6 hours. After that it is in the log with a "Send again" button
+* The same row is not sent twice when somebody double-clicks
+* Health check and log: what was sent, what was not, and what to do about it
 
-3. **Privacy and Security:** Very Secure, just share your google sheet with service account email address, no 3rd party authentication access, the private sheet only.
+= Professional features =
 
-4. **Drop Down & Select:** Build the integrations of your dream with its fully featured Drop Down & Select  options. 
+For shops and teams that work in the sheet every day. You can try the Professional version for 7 days, from the menu of the plugin.
 
-5. **Auto Google Spreadsheet & Worksheet:** No need to copy or past sheet name just select more safe.
+* **Update the same row** when an order changes its status, instead of adding a new one
+* **Conditions:** only send what matters, like orders over 100 or from one country
+* **A tab for every month,** or for every value of a field, made for you
+* **Formats** for money, numbers, dates and capital letters
+* **Send past data:** the orders, products, users and posts you already have
+* **All WooCommerce fields,** custom fields and ACF fields
+* **Update products, orders, users, custom post types and database tables** from the sheet
+* **Automatic update as often as every 5 minutes,** with conditions for which rows are used
+* **Two-way sync** with a choice of who wins when both sides changed
+* **Tables** with chosen columns, filters, cards and lists, and more frequent updates
 
-6. **No restrictions on Event fields :** There is No restrictions on Event fields, you can pass your won text via fields.
+= Plugins that work with the Professional version =
 
-7. **One Click Google Spreadsheet Columns title Create  :**  just click to create integrated sheet column titles.
+* **Forms:** WPForms, Elementor Pro Forms, Gravity Forms, Ninja Forms, Fluent Forms, Formidable Forms, Forminator, Jetpack Forms, Everest Forms and weForms
+* **Shops:** all fields of WooCommerce, WooCommerce Subscriptions and Easy Digital Downloads
+* **Members and donations:** Paid Memberships Pro, MemberPress, Ultimate Member and GiveWP
+* **Courses:** LearnDash and Tutor LMS
+* **Bookings:** Amelia
+* **Data:** Advanced Custom Fields, custom post types and database tables
 
-8. **Auto-sync :** Auto-sync Google sheet data and display data as table content in your post or page.
+= Private by design =
 
-9. **Google [service account](https://cloud.google.com/iam/docs/service-accounts)  Authentication :** Spreadsheet Integration is the first & only one service account Authenticated plugin in the WordPress plugin repository .
+The plugin uses a Google service account that you make yourself, once and free of charge. It is a robot account that belongs to you and only sees the spreadsheets you share with it. You do not give anybody access to your Google Drive. The guide in the plugin shows every step with a picture, and this video shows it too:
 
-10. **Send test row :** One click sends a row of sample data through an integration and shows Google's answer, so you know the setup works before a real form is submitted.
+[youtube https://youtu.be/EkBZoeV6me0]
 
-11. **Health check :** One page shows whether your credentials and token are valid, whether Google can open each integration's spreadsheet and worksheet, and the last send result of every integration.
+= External services =
 
-12. **Background sending with automatic retry :** Rows are sent right after the page finishes, so your visitors never wait for Google. If Google is down or busy, the row is retried automatically (after 1, 5, 15 minutes, 1 and 6 hours). Nothing is lost.
+This plugin connects to the services below. It cannot work without the first one.
 
-13. **Never sends the same row twice :** Double submissions and double clicks are caught, even when they arrive at the same moment.
+* **Google Sheets API and Google Drive API** (sheets.googleapis.com, www.googleapis.com, oauth2.googleapis.com). Used to list the spreadsheets you shared with your service account, to read them and to write rows. The fields you choose in an integration are sent when its event happens. Nothing is sent before you add your own key. [Terms](https://developers.google.com/terms), [privacy policy](https://policies.google.com/privacy).
+* **Freemius** (freemius.com). Used for the licence and the updates of the Professional version, and for usage data if you agree to that after activating the plugin. You can skip it. [Terms](https://freemius.com/terms/), [privacy policy](https://freemius.com/privacy/).
 
-14. **Better log :** Filter the log by success or error, by integration, or by text, and send a failed row again with one click.
+WPGSI is not made or endorsed by Google, WooCommerce or Contact Form 7. Their names are trademarks of their owners.
 
-15. **Duplicate integration :** Copy an integration and change only what's different, like the form or the sheet.
+= Also from us =
 
-16. **Share hint :** If a spreadsheet isn't shared with your service account, the plugin shows the exact email address to share it with, with a copy button.
-
-17. **Google Sheet Table block & Elementor widget :** Add a synced Google Sheet table with the block editor or Elementor, as well as the shortcode. Tables are searchable, sortable (numbers sort as numbers) and work with any language.
-
-> 'The professional version of this plugin is also the Best plugin for integrating WooCommerce with Google Sheets. It supports almost all data sources of WooCommerce. You can easily sync WooCommerce event data to Google Sheets and be able to bulk update wooCommerce products from Google Sheets. You can use the professional version for 7 days as a free trial.'
-
-
-## 🏆 STANDARD INTEGRATIONS EVENTS  ##
-
-* Update WordPress Post & Page from Google Sheets.
-
-* Contact form 7 forms submission to Google Sheets.
-
-* WordPress New user registration to Google Sheets.
-
-* WordPress User Profile Updates to Google Sheets.
-
-* WordPress User Login to Google Sheets.
-
-* WordPress User Logout to Google Sheets.
-
-* WordPress Delete User Profile to Google Sheets.
-
-* WordPress New post to Google Sheets.
-
-* WordPress update post to Google Sheets.
-
-* WordPress New page to Google Sheets.
-
-* WordPress New Comment to Google Sheets.
-
-* WordPress Edit Comment to Google Sheets.
-
-* WooCommerce New order to Google Sheets (not all fields).
-
-* WooCommerce Order status change to Google Sheets (not all fields ).
-
-* WooCommerce new product to Google Sheets (most of the Fields not all).
-
-* Display Google sheet on your WordPress Page and Post as a searchable and sortable table with daily auto sync, using the shortcode, the Google Sheet Table block or the Elementor widget.
-
-
-
-**Thanks:** 💖 Heartiest Gratitude to all of my users who inspired me and suggest me and compliment me in many ways, you guys are Awesome. Without yours support and love it was impossible to maintain this huge codebase. Please accept my sincere thanks.
-
-
-== Creating Integration ==
-[youtube https://youtu.be/Cr0D_zU6adw]
-
-== Update / Create WordPress data from Google Sheet ==
-[youtube https://youtu.be/84gTttWN4vo]
-
-== Google API and Service account Creation ==
-[youtube https://youtu.be/ylUE1t3bkqs]
-
-
-
-## 🔥 ADVANCE PROFESSIONAL INTEGRATIONS ##
-
-1. **[WooCommerce Google Sheet Connect[PRO]](https://wordpress.org/plugins/woocommerce/):** This plugin syncs WooCommerce new order, WooCommerce Orders status Change, WooCommerce new Product and Product information update data to google sheet.
-
-
-2. **[WooCommerce Product and Order Update from  Google Sheets [PRO]](https://wordpress.org/plugins/woocommerce/):** One click update your WooCommerce Products and Orders from  Google Sheet!
-
-
-3. **[wordPress Meta data [PRO] ](https://developer.wordpress.org/plugins/metadata/):** In this plugins Professional version, you can able to integrate WordPress Metadata as an event data source! Wow
-
- 
-4. **[wordPress Meta data update from Google sheet [PRO] ](https://developer.wordpress.org/plugins/metadata/):** Professional version supports update Meta data from Google sheet.
-
-
-5. **[Gravity Forms [PRO] ](https://www.gravityforms.com/):** This plugin sync gravity forms form submission data to google sheet.
-
-
-6. **[ACF- Advanced Custom Fields [PRO]](https://wordpress.org/plugins/advanced-custom-fields/):** Spreadsheet integration supports ACF data fields.
-
-
-7. **[ninja form [PRO]](https://wordpress.org/plugins/ninja-forms/):** Spreadsheet Integration supports ninja forms form submission data to google sheet.
-
-
-8. **[Formidable [PRO]](https://wordpress.org/plugins/formidable/):**  Spreadsheet Integration supports Formidable forms form submission data to google sheet.
-
-
-9. **[WPform [PRO]](https://wordpress.org/plugins/wpforms-lite/):** Sync WP form submission data to google sheet.
-
-
-10. **[weForms [PRO]](https://wordpress.org/plugins/weforms/):** This plugin also syncs weForm form submission data to google sheet.
-
-
-11. **[Forminator [PRO]](https://wordpress.org/plugins/forminator/):** This plugin also syncs Forminator form submission data to google sheet.
-
-
-12. **[Fluent Forms [PRO]](https://wordpress.org/plugins/fluentform/):** This plugin also syncs Fluent Forms submission data to google sheet.
-
-
-13. **[Custom Post Type UI [PRO]](https://wordpress.org/plugins/custom-post-type-ui/):** This plugin plugin supports custom post type UI as Event source.
-
-
-14. **[Custom Post Type update from Google sheet [PRO]](https://wordpress.org/plugins/custom-post-type-ui/):** One click update your custom post type from connected google sheet.
-
-
-15. **[wordPress database table row [PRO] ](https://codex.wordpress.org/Database_Description):** Professional version supports wordPress database table row sync to Google sheets. One click update / insert your Google sheet data to wordPress database.
-
-
-16. **[wordPress create / update USER [PRO]]:** Professional version supports creating / updating user information from google sheet.*
-
-17. **[more option on Google sheet sync [PRO]]:** Professional version supports More Frequency on google sheet sync and display as a Table in WordPress Page and Post.
-
-
-18. **[Update existing row [PRO]]:** Match on a column like an order ID or an email. When the value is already in the sheet, that row is updated instead of adding a new one. Perfect for WooCommerce orders that change status.
-
-
-19. **[Conditions [PRO]]:** Only send when the data matches your rules, for example order total is greater than 100, or country is Bangladesh. Match all conditions or any one of them.
-
-
-20. **[Column formats [PRO]]:** Format each column before it is sent: UPPERCASE, lowercase, Title Case, trim spaces, number, money (0.00) and several date formats.
-
-
-21. **[Worksheet routing [PRO]]:** Send each month to its own tab (Orders-2026-11), or name the tab after a field value, for example one tab per product category. Missing tabs are created with the column titles.
-
-
-22. **[Send past data [PRO]]:** Send existing users, posts, pages, custom post types, comments, WooCommerce products and orders from a date range to the sheet, not only new ones.
-
-
-23. **[Two-way sync with conflict handling [PRO]]:** When updating WordPress from the sheet, choose who wins if the same item changed on both sides: the sheet, WordPress, or the newest change. Skipped rows are listed in the log.
-
-
-24. **[Better "Update Site" menu in Google Sheets [PRO]]:** Update WordPress from all rows or only the rows you selected, see progress while it runs, and turn on change tracking so "newest change wins" knows when each row was edited.
-
-
-25. **[Sheet table columns, filters & layouts [PRO]]:** Show only some columns, filter rows (for example Status=Active;Price>10), and show the table as cards or a list: `[wpgsi id="5" columns="A,C" filter="Status=Active" layout="cards"]`.
-
-
-26. **[New data sources (beta) [PRO]]:** [Elementor Pro Forms](https://elementor.com/features/form-builder/), [Jetpack Forms](https://wordpress.org/plugins/jetpack/), [Everest Forms](https://wordpress.org/plugins/everest-forms/), [MemberPress](https://memberpress.com/) (new member, transaction, cancellation), [LearnDash](https://www.learndash.com/) (enrolled, course / lesson / quiz completed), [Easy Digital Downloads](https://wordpress.org/plugins/easy-digital-downloads/) purchases and [WooCommerce Subscriptions](https://woocommerce.com/products/woocommerce-subscriptions/) status changes.
-
-
-= Also from us: P&A Visual Workflow Automation =
-
-Spreadsheet Integration keeps Google Sheets and your WordPress site connected. To use form entries and orders in other apps too, try our separate plugin, [P&A Visual Workflow Automation](https://wordpress.org/plugins/pluginsandapps-workflow-automation/).
-
-With its free version, you can:
-
-* Add Contact Form 7 or WPForms leads to HubSpot.
-* Post new WooCommerce orders to Slack.
-* Add customers to Mailchimp or Klaviyo.
-
-Build automations on a visual canvas, without code. The free version has no monthly task limits. An optional paid plan adds more blocks. Other apps may need their own account, and their fees and limits may apply. You don't need it to use Spreadsheet Integration.
+[P&A Visual Workflow Automation](https://wordpress.org/plugins/pluginsandapps-workflow-automation/) sends form entries and orders to other apps, like HubSpot, Slack or Mailchimp. You do not need it to use this plugin.
 
 == Installation ==
 
-= Modern Way: =
-1. Go to the wordPress Dashboard "Add New Plugin" section.
-2. Search For "Spreadsheet Integration".
-3. Install, then Activate it.
-4. Follow the step-by-step documentation on settings page
-
-= Old Way: =
-1. Upload `Spreadsheet Integration` to the `/wp-content/plugins/` directory
-2. Activate the plugin through the 'Plugins' menu in WordPress
-3. Follow the step-by-step documentation on settings page
-
+1. In WordPress go to Plugins, Add Plugin, and search for "WPGSI".
+2. Install and activate the plugin.
+3. Open **Spreadsheet Integrations**. The page shows the three steps: connect Google, share your spreadsheet, choose what to send.
+4. Click "Send test row" to see the first row arrive in your sheet.
 
 == Frequently Asked Questions ==
 
-=  Where does it save logs and service account credentials?  =
- It saves those data in the installed site database. Since 3.8.5 the log has its own database table and keeps the newest 500 entries.
+= How do I send WooCommerce orders to Google Sheets? =
 
-=  A row didn't arrive in my Google Sheet. What should I check?  =
- Open Settings, then "Health check". It shows whether Google can open each integration's spreadsheet, and the last send result. Rows that failed are retried automatically; if all retries fail, the row is in the log with a "Send again" button. Most problems are a spreadsheet that isn't shared with the service account email (as Editor).
+Connect Google, share your spreadsheet with your service account, then add an integration with the event "WooCommerce New Order (checkout)". Choose the spreadsheet, click "Match columns for me" and save. Each new order is a new row. In the Professional version the same row can be updated when the order changes its status.
 
-=  Will a slow Google connection slow down my site?  =
- No. Since 3.8.5 rows are queued and sent right after the page has finished loading, and retried in the background if Google doesn't answer.
+= How do I send Contact Form 7 entries to Google Sheets? =
 
-=  What happens if a form is submitted twice?  =
- The same row is sent only once. Identical rows for the same integration within 60 seconds are treated as duplicates.
+Add an integration and choose your form in the list of events. All fields of the form are shown, and you click them into the columns you want. This is free.
 
-=  Can it update an existing row instead of adding a new one?  =
- Yes, in the Professional version. Open the integration, go to "Rules" and choose which column to match under "Existing rows", like an order ID or email.
+= Can Google Sheets update my WordPress site? =
 
-=  How do I show only some columns or rows of a sheet table?  =
- In the Professional version add columns and filter to the shortcode, for example `[wpgsi id="5" columns="Name,Price" filter="Status=Active"]`, or use the settings of the Google Sheet Table block or Elementor widget.
+Yes. Posts and pages can be updated for free, with a click in the sheet or automatically every 2 hours or slower. Products, orders, users, custom post types and database tables are in the Professional version.
 
-=  Does this plugin support Update WordPress Post from Google Sheet?  = 
- Version 3.6.0 support update WordPress Post and page from google sheet. 
+= Can I show a Google Sheet as a table on my site? =
 
-=  Does this plugin support custom post type as a data source?  = 
-  Professional version 3.4.0 support custom post type as a data source.You can use MetaData as a data Source in the Professional version.
+Yes. Go to "Sheet tables", choose the spreadsheet, and add the table with the Google Sheet Table block, the Elementor widget or the shortcode. Visitors can search and sort it.
 
-=  My service account configuration and credentials is ok but why not spreadsheets are Displaying ? = 
- You have to share your service account email address with Google spreadsheets.
+= Do I need Zapier or another service? =
 
-=  What is google service account?  = 
- A service account is a special type of Google account intended to represent a non-human user that needs to authenticate and be authorized to access data in Google APIs.
+No. Your site talks to Google directly.
 
-=  How to Get more help?  = 
- If you need more help, please open a  support ticket from this plugin menu.
+= What is a Google service account, and does it cost anything? =
 
-= Why do you sell the professional version? =
- I am a firm believer in open source and I contributed to many open source projects. I also enjoy many open-source applications. 
- This plugin's main features are FREE, only third-party plugins are in the professional version. As you know this is a large plugin,  
- I spend all my working hours on this plugin.  
+It is a robot account of Google for programs. You make it once in the Google Cloud console; the plugin's guide shows each step. Google does not charge for normal use of the Sheets API.
 
+= Why is my spreadsheet not in the list? =
+
+The plugin only sees spreadsheets that are shared with the email address of your service account. The address is on the Settings page with a "Copy" button. Share the spreadsheet with it as Editor, then click "Refresh list".
+
+= A row did not arrive in my Google Sheet. What should I check? =
+
+Open Settings, then "Health check". It shows whether Google can open the spreadsheet of each integration, and the last result. Rows that failed are tried again automatically. If all tries fail, the row is in the log with a "Send again" button.
+
+= Will it slow down my site? =
+
+No. Rows wait in a queue and are sent after the page has finished loading, and again in the background if Google does not answer.
+
+= What happens if a form is submitted twice? =
+
+The same row is sent only once. Identical rows of the same integration within 60 seconds are treated as one.
+
+= Can it update an existing row instead of adding a new one? =
+
+Yes, in the Professional version. Choose the column to match by, like the order ID or the email address.
+
+= Which form plugins work with the free version? =
+
+Contact Form 7. Entries of the other form plugins are sent by the Professional version. The form in the plugin tells you which events need it.
+
+= Can I show only some columns or rows of a sheet table? =
+
+Yes, in the Professional version, for example `[wpgsi id="5" columns="Name,Price" filter="Status=Active"]`, or in the settings of the block and the widget.
+
+= Where are the key and the log saved? =
+
+In the database of your own site. The log keeps the newest 500 entries.
+
+= Where can I get help? =
+
+Ask in the [support forum](https://wordpress.org/support/plugin/wpgsi/). Please add the message from the health check or the log, but never your key.
 
 == Screenshots ==
 
-1. Overall plugin view.
-2. Integration list.
-3. Create new integration.
-4. Settings page.
-5. Google Service Account  Create new Api project.
-6. Google Service Account  Create Credentials.
-7. Selecting the API project.
-8. Google Service Account  API list.
-9. Service account credentials.
+1. The editor looks like your sheet: click a field into a cell and see example rows before you save.
+2. All integrations: what is sent, where it goes, and the last result.
+3. Rules (Professional): update the same row, conditions, and a tab for every month.
+4. Update your site from the sheet, automatically at the times you choose (conditions: Professional).
+5. A Google Sheet as a table on your site, with search and sorting.
+6. The log shows what was sent and why a row was not sent, with a button to send it again.
+7. Three steps to your first row.
 
 == Changelog ==
+
+= v3.10.0 (23 December, 2026) =
+* New: Update your site from a Google Sheet automatically. Choose when: every few hours, every day or every week at the time you pick. No script in the sheet and nothing to click.
+* New: Only the cells you changed in the sheet update the site, so an old row never undoes a change you made in WordPress.
+* New: Make new posts from rows that have a title but no ID, and get an email when the automatic update stops working. Both are optional.
+* New [PRO]: Check the sheet as often as every 5 minutes, and update WooCommerce products and custom post types automatically.
+* New [PRO]: Conditions for the automatic update: only update a row when something is true, or skip a row when it is. For example only when the column "Ready" is "yes", skip a row when the post on your site is private, or only update on Mondays. Compare a cell with a text, another cell, the item on your site or the date, and join conditions with "and" and "or".
+* New [PRO]: "Test on the sheet" shows which rows would be used and which are skipped, and changes nothing.
+* New [PRO]: Five more plugins can send data to your sheet: GiveWP (donations), Ultimate Member (registrations, profiles, status), Tutor LMS (enrollments, lessons, quizzes, courses), Amelia (bookings, event bookings, changes) and Paid Memberships Pro (checkouts, payments, refunds, levels).
+* New: Choose another event of the same plugin and the columns and rules that still fit stay.
+* New: The form and the list say so when an event is sent by the Professional version only. Before, such an integration sent nothing without a word.
+* New: The list shows three steps to your first row when you start: connect Google, share your spreadsheet, choose what to send.
+* New: Two new videos show every step with the new design: one connects Google, the other creates integrations and updates your site.
+* Fix: Updating from the sheet keeps backslashes, the "&" in links and SKUs, and the number 0.
+* Fix: An empty title, status or date cell leaves the post as it is. Before, it could unpublish the post or set its date to today.
+* Fix: Statuses can be written as WordPress shows them, like "Published" or "Draft". An unknown status or date is refused, with the reason in the log.
+* Fix: Row 1 and rows with text instead of an ID are left out, and an ID that does not exist makes no new custom post.
+* Fix: After renaming a tab in Google Sheets, rows are sent to it right away. Before, sending could fail for up to 10 minutes.
+* Fix: "Copy code" also works on sites without https.
+* Fix: "&" in titles and category names arrives as "&" in the sheet, no longer as "&amp;".
+* Security [PRO]: Cells that update a database table are saved safely. Before, a cell with an apostrophe failed, and a crafted cell could change the query. Please update if you update database tables from a sheet.
+* Fix: Several sheet tables on one page all show their rows, also when a block and a shortcode are mixed.
+* Fix [PRO]: Prices, sale prices, stock, stock status, SKU, status and featured of WooCommerce products are updated from the sheet by WooCommerce itself, so the selling price and the shop list follow.
+* Fix [PRO]: The stock quantity of a product is sent to the sheet. Before, it was always "--".
 
 = v3.9.1 (22 December, 2026) =
 * Fix [PRO]: New WooCommerce products are sent with their prices. Before, the price, regular price and sale price could be empty.
@@ -447,6 +363,9 @@ Build automations on a visual canvas, without code. The free version has no mont
 * Initial Release version.
 
 == Upgrade Notice ==
+
+= 3.10.0 =
+Security fix for sites that update database tables from a sheet (Professional). New: update your site from a Google Sheet automatically, and five more plugins as data sources.
 
 Update: Please always use the updated version, All updates come with new features and bug fixes.  
 
